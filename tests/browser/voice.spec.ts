@@ -15,6 +15,10 @@ test('carries native audio, locks the screen, and releases media when ending or 
   let statusRequests = 0;
   let confirmApproval!: () => void;
   const pendingApproval = new Promise<void>(resolve => { confirmApproval = resolve; });
+  let confirmLateApproval!: () => void;
+  const lateApproval = new Promise<void>(resolve => { confirmLateApproval = resolve; });
+  let confirmClose!: () => void;
+  const pendingClose = new Promise<void>(resolve => { confirmClose = resolve; });
   const errors: string[] = [];
   const unexpected: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -98,17 +102,20 @@ test('carries native audio, locks the screen, and releases media when ending or 
     }
     if (session && path === `/api/voice/sessions/${session.id}/close`) {
       closeRequests++; session.status = 'closing'; session.reason = 'close_requested';
+      const closing = { ...session };
       setTimeout(() => { session!.status = 'closed'; session!.usageSeconds = 12; session!.usageFinal = true; }, 300);
-      return json({ session });
+      if (closeRequests === 1) await pendingClose;
+      return json({ session: closing });
     }
     if (session && (path.endsWith('/heartbeat') || path.endsWith('/status'))) { statusRequests++; return json({ session }); }
     if (conversation && path === `/api/conversations/${conversation.id}`) return json({ conversation, messages: [{ id: 'result', role: 'assistant', content: 'The note says: take a little time to think.' }] });
     if (path.endsWith('/approval')) {
       approvals++;
       expect(request.postDataJSON()).toEqual({ requestId: 'approve-note', choice: 'once' });
+      const confirmed: VoiceSession = { ...session!, run: { id: session!.run!.id, conversationId: conversation!.id, approvalMode: 'ask', status: 'completed', output: 'The note says: take a little time to think.' }, activity: 'Task complete' };
+      if (approvals === 2) { await lateApproval; return json({ session: confirmed }); }
       await pendingApproval;
-      session!.run = { id: session!.run!.id, conversationId: conversation!.id, approvalMode: 'ask', status: 'completed', output: 'The note says: take a little time to think.' };
-      session!.activity = 'Task complete';
+      session = confirmed;
       return json({ session });
     }
     unexpected.push(path);
@@ -196,7 +203,16 @@ test('carries native audio, locks the screen, and releases media when ending or 
   await page.getByRole('button', { name: 'Close text conversation', exact: true }).click();
   await page.getByRole('button', { name: 'Talk again', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Mute microphone', exact: true })).toBeVisible();
+  const oldClose = page.waitForResponse(response => response.url().endsWith('/close'));
+  confirmClose();
+  await (await oldClose).finished();
+  await expect(page.getByRole('button', { name: 'Mute microphone', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => track.readyState === 'live'))).toBe(true);
   expect(await page.evaluate(() => (window as any).__rioWake.requested)).toBe(2);
+  session!.run = { ...pendingRun, id: crypto.randomUUID() };
+  await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toBeDisabled();
+  expect(approvals).toBe(2);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -211,6 +227,10 @@ test('carries native audio, locks the screen, and releases media when ending or 
   });
   await expect(page.getByRole('button', { name: 'Talk again', exact: true })).toBeVisible();
   expect(starts).toBe(2);
+  const oldApproval = page.waitForResponse(response => response.url().endsWith('/approval'));
+  confirmLateApproval();
+  await (await oldApproval).finished();
+  await expect(page.locator('.approval-card')).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).__rioFixturePeer.peer.close(); void (window as any).__rioFixturePeer.context.close();
     (window as any).__rioWake.deny = true;

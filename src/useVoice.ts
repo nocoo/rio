@@ -74,6 +74,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
   }
 
   function applySession(value: VoiceSession) {
+    if (current.current?.id === value.id && !voiceIsOpen(current.current.status) && voiceIsOpen(value.status)) value = current.current;
     if (value.run?.approval && answeredApprovals.current.has(`${value.run.id}:${value.run.approval.request_id}`)) {
       value = { ...value, run: { ...value.run, status: value.run.status === 'waiting_for_approval' ? 'running' : value.run.status, approval: undefined } };
     }
@@ -128,9 +129,9 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
     watch(id);
     try {
       const result = await api<{ session: VoiceSession }>(`/voice/sessions/${id}/close`, {}, 'POST', AbortSignal.timeout(10_000));
-      applySession(result.session);
+      if (pollingId.current === id) applySession(result.session);
     } catch (e) {
-      if (!(starting.current && e instanceof ApiError && e.status === 404)) setError('The close request has not been confirmed yet. Rio is checking the session.');
+      if (pollingId.current === id && !(starting.current && e instanceof ApiError && e.status === 404)) setError('The close request has not been confirmed yet. Rio is checking the session.');
     }
   }
 
