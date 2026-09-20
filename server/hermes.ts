@@ -41,6 +41,7 @@ export async function hermes(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20_000);
   const headers = new Headers({
+    'User-Agent': `Rio/${env.APP_VERSION}`,
     'Authorization': `Bearer ${credentials.apiKey}`,
     'CF-Access-Client-Id': credentials.accessClientId,
     'CF-Access-Client-Secret': credentials.accessClientSecret,
