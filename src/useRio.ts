@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Conversation, Gateway, Message, Run, RunEvent } from '../shared/types';
 import { api, ApiError } from './api';
+import { reconcileMessages, type MessageEcho } from './messages';
 
 const active = (run: Run | null) => !!run && ['queued', 'running', 'waiting_for_approval', 'stopping'].includes(run.status);
-interface PendingSend { conversationId: string; input: string; requestId: string }
+interface PendingSend { conversationId: string; input: string; requestId: string; afterId: string | null }
 export function useRio() {
   const [gateways, setGateways] = useState<Gateway[]>([]);
   const [gatewayId, setGatewayId] = useState('');
@@ -19,6 +20,9 @@ export function useRio() {
   const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<PendingSend | null>(null);
   const pendingSends = useRef(new Map<string, PendingSend>());
+  const echoes = useRef(new Map<string, MessageEcho[]>());
+  const confirmedMessages = useRef(new Map<string, string>());
+  const messageLoad = useRef(0);
   const subscribed = useRef(new Set<string>());
   const viewId = useRef<string | null>(null);
   const revision = useRef(0);
@@ -30,8 +34,13 @@ export function useRio() {
   }, []);
   useEffect(() => { void refresh().catch(e => setError(String(e.message))).finally(() => setLoading(false)); }, [refresh]);
   const loadMessages = useCallback(async (id: string, version = revision.current) => {
+    const load = ++messageLoad.current;
     const data = await api<{ conversation: Conversation; messages: Message[] }>(`/conversations/${id}`);
-    if (viewId.current === id && revision.current === version) { setConversation(data.conversation); setMessages(data.messages); }
+    if (viewId.current === id && revision.current === version && messageLoad.current === load) {
+      const merged = reconcileMessages(data.messages, echoes.current.get(id) || [], confirmedMessages.current);
+      echoes.current.set(id, merged.pending);
+      setConversation(data.conversation); setMessages(merged.messages);
+    }
     return data;
   }, []);
   useEffect(() => {
@@ -99,12 +108,21 @@ export function useRio() {
       }
     } catch (e) { if (revision.current === version) setError((e as Error).message); }
   }
+  function showAccepted(task: PendingSend, version: number) {
+    const id = `sent:${task.requestId}`;
+    const pending = echoes.current.get(task.conversationId) || [];
+    if (pending.some(message => message.id === id)) return;
+    const message: MessageEcho = { id, role: 'user', content: task.input, afterId: task.afterId };
+    echoes.current.set(task.conversationId, [...pending, message]);
+    if (revision.current === version && viewId.current === task.conversationId) setMessages(current => [...current, message]);
+  }
   async function admit(task: PendingSend, version: number) {
     pendingSends.current.set(task.conversationId, task);
     let admitted = false;
     try {
       const result = await api<{ run: Run }>(`/conversations/${task.conversationId}/runs`, { input: task.input, requestId: task.requestId });
       pendingSends.current.delete(task.conversationId); admitted = true;
+      showAccepted(task, version);
       void refresh().catch(() => {});
       if (revision.current !== version) return false;
       setPending(null); setStream(active(result.run) ? result.run.output || '' : ''); setApproval(result.run.approval || null);
@@ -127,7 +145,9 @@ export function useRio() {
     submitting.current = true; setError(''); setSending(true);
     try {
       if (active(run)) {
+        const task = { conversationId: run!.conversationId, input, requestId: crypto.randomUUID(), afterId: messages.at(-1)?.id ?? null };
         await api(`/runs/${run!.id}/steer`, { input });
+        showAccepted(task, version);
         if (revision.current !== version) return false;
         setActivity('Direction sent'); return true;
       }
@@ -138,7 +158,7 @@ export function useRio() {
         if (revision.current !== version) return false;
         current = data.conversation; viewId.current = current.id; setConversation(current);
       }
-      return await admit({ conversationId: current.id, input, requestId: crypto.randomUUID() }, version);
+      return await admit({ conversationId: current.id, input, requestId: crypto.randomUUID(), afterId: messages.at(-1)?.id ?? null }, version);
     } catch (e) { if (revision.current === version) setError((e as Error).message); return false; }
     finally { submitting.current = false; setSending(false); }
   }

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { VoiceSettings } from '../../shared/voice';
+import type { Message } from '../../shared/types';
 
 const gateways = [
   { id: 'mongo', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected' },
@@ -97,4 +98,61 @@ test('responsive settings, profile routing, and streamed conversation', async ({
   expect(submitted).toBe(1);
   expect(errors).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test('keeps successive messages and accepted directions visible while history catches up', async ({ page }, testInfo) => {
+  const conversation = { id: 'thread', gatewayId: 'mongo', title: 'Read the file', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), activeRunId: null };
+  const messages: Message[] = [];
+  const states = new Map<string, string>();
+  let submitted = 0;
+  const directions: string[] = [];
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const json = (value: unknown) => route.fulfill({ json: value });
+    if (path === '/api/gateways') return json({ gateways });
+    if (path === '/api/conversations') return json(request.method() === 'POST' ? { conversation } : { conversations: [conversation] });
+    if (path === '/api/conversations/thread') return json({ conversation, messages });
+    if (path === '/api/conversations/thread/runs') {
+      const id = `run-${++submitted}`;
+      states.set(id, 'running');
+      if (submitted === 1) messages.push({ id: 'user-1', role: 'user', content: request.postDataJSON().input });
+      return json({ run: { id, conversationId: 'thread', status: 'running' } });
+    }
+    const match = path.match(/^\/api\/runs\/(run-\d+)(?:\/(events|steer))?$/);
+    if (match) {
+      const [, id, action] = match;
+      if (action === 'steer') { directions.push(request.postDataJSON().input); return json({ accepted: true }); }
+      if (action === 'events') return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ event: 'tool.started', run_id: id, tool: 'read_file' })}\n\n` });
+      return json({ run: { id, conversationId: 'thread', status: states.get(id) } });
+    }
+    return route.fulfill({ status: 404, json: { error: { message: `Unexpected request: ${path}` } } });
+  });
+  const submit = async (content: string, busy = false) => {
+    const composer = page.getByRole('textbox', { name: busy ? 'Steer the current task' : 'Message Hermes', exact: true });
+    await composer.fill(content);
+    if (testInfo.project.name === 'desktop') await composer.press('Enter');
+    else await page.getByRole('button', { name: busy ? 'Send direction' : 'Send message', exact: true }).click();
+    await expect(page.locator('#message')).toHaveValue('');
+  };
+  await page.goto('/');
+  await submit('Read the file');
+  await expect(page.locator('.message.user .message-content')).toHaveText(['Read the file']);
+  await submit('Keep the answer brief.', true);
+  await expect(page.locator('.message.user .message-content')).toHaveText(['Read the file', 'Keep the answer brief.']);
+  expect(directions).toEqual(['Keep the answer brief.']);
+  messages.push({ id: 'assistant-1', role: 'assistant', content: 'The file is ready.' });
+  states.set('run-1', 'completed');
+  await expect(page.getByRole('textbox', { name: 'Message Hermes', exact: true })).toBeVisible();
+  await expect(page.locator('.message .message-content')).toHaveText(['Read the file', 'Keep the answer brief.', 'The file is ready.']);
+  for (const turn of [2, 3]) {
+    await submit('Check again.');
+    await expect(page.locator('.message.user').filter({ hasText: /^Check again\.$/ })).toHaveCount(turn - 1);
+    messages.push({ id: `user-${turn}`, role: 'user', content: 'Check again.' }, { id: `assistant-${turn}`, role: 'assistant', content: `Checked ${turn}.` });
+    states.set(`run-${turn}`, 'completed');
+    await expect(page.getByText(`Checked ${turn}.`, { exact: true })).toBeVisible();
+    await expect(page.locator('.message.user').filter({ hasText: /^Check again\.$/ })).toHaveCount(turn - 1);
+  }
+  expect(submitted).toBe(3);
+  await expect(page.locator('.message.user .message-label')).toHaveCount(0);
 });
