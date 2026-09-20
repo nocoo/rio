@@ -1,0 +1,177 @@
+import { test, expect } from '@playwright/test';
+import type { Conversation, Gateway } from '../../shared/types';
+import type { VoiceSession, VoiceSettings } from '../../shared/voice';
+
+const gateway: Gateway = { id: 'f593b643-4a6b-4dd7-a1b8-1d8b98b90b1a', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected' };
+const configuration: VoiceSettings = { endpoint: 'https://fixture.openai.azure.com', deployment: 'gpt-live-1', voice: 'marin', hasKey: true, updatedAt: new Date().toISOString() };
+
+test('carries browser audio over WebRTC, shows captions, and releases the microphone on hangup', async ({ page }, testInfo) => {
+  let conversation: Conversation | null = null;
+  let session: VoiceSession | null = null;
+  let starts = 0;
+  let closeRequests = 0;
+  let approvals = 0;
+  const errors: string[] = [];
+  const unexpected: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      const stream = await original(constraints);
+      (window as any).__rioCapturedTracks = stream.getTracks();
+      return stream;
+    };
+    const beacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = (url, body) => {
+      const accepted = beacon(url, body);
+      sessionStorage.setItem('rio-fixture-beacon', JSON.stringify({ url: String(url), accepted }));
+      return accepted;
+    };
+  });
+  await page.context().route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const json = (value: unknown) => route.fulfill({ json: value });
+    if (path === '/api/gateways') return json({ gateways: [gateway] });
+    if (path === '/api/voice/settings') return json({ settings: configuration });
+    if (path === '/api/voice/sessions/current') return json({ session: session?.status === 'active' ? session : null });
+    if (path === '/api/conversations' && request.method() === 'GET') return json({ conversations: conversation ? [conversation] : [] });
+    if (path === '/api/conversations') {
+      conversation = { id: crypto.randomUUID(), gatewayId: gateway.id, title: 'A voice conversation', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), activeRunId: null };
+      return json({ conversation });
+    }
+    if (path === '/api/voice/sessions') {
+      starts++;
+      const input = request.postDataJSON();
+      expect(input.conversationId).toBe(conversation!.id);
+      expect(input.sdp).toContain('m=audio');
+      session = { id: input.requestId, conversationId: conversation!.id, status: 'active', startedAt: Date.now(), endsAt: Date.now() + 600_000, reason: null, usageSeconds: null, usageFinal: false, transcript: [], run: null, activity: '', error: null };
+      const sdp = await page.evaluate(async offer => {
+        const peer = new RTCPeerConnection();
+        const context = new AudioContext();
+        await context.resume();
+        const output = context.createMediaStreamDestination();
+        const tone = context.createOscillator();
+        const gain = context.createGain();
+        gain.gain.value = .06; tone.frequency.value = 220;
+        tone.connect(gain).connect(output); tone.start();
+        (window as any).__rioFixturePeer = { peer, context, commands: [] };
+        peer.ondatachannel = ({ channel }) => {
+          (window as any).__rioFixturePeer.channel = channel;
+          channel.onmessage = event => (window as any).__rioFixturePeer.commands.push(JSON.parse(String(event.data)));
+          channel.onopen = () => {
+            channel.send(JSON.stringify({ type: 'session.input_transcript.delta', delta: 'Could you read the note on my Mac?', start_ms: 100, end_ms: 1000 }));
+            channel.send(JSON.stringify({ type: 'session.output_transcript.delta', delta: 'Of course. Let me check with Hermes.', start_ms: 1100, end_ms: 1800 }));
+            channel.send(JSON.stringify({ type: 'session.delegation.created', offset_ms: 1900, delegation: { id: 'browser-must-not-execute', target: 'client' } }));
+          };
+        };
+        await peer.setRemoteDescription({ type: 'offer', sdp: offer });
+        peer.addTrack(output.stream.getAudioTracks()[0], output.stream);
+        await peer.setLocalDescription(await peer.createAnswer());
+        if (peer.iceGatheringState !== 'complete') await new Promise<void>(resolve => {
+          peer.onicegatheringstatechange = () => { if (peer.iceGatheringState === 'complete') resolve(); };
+        });
+        return peer.localDescription!.sdp;
+      }, input.sdp);
+      return json({ session, sdp });
+    }
+    if (session && path === `/api/voice/sessions/${session.id}/close`) {
+      closeRequests++; session.status = 'closing'; session.reason = 'close_requested';
+      setTimeout(() => { session!.status = 'closed'; session!.usageSeconds = 12; session!.usageFinal = true; }, 300);
+      return json({ session });
+    }
+    if (session && (path.endsWith('/heartbeat') || path.endsWith('/status'))) return json({ session });
+    if (conversation && path === `/api/conversations/${conversation.id}`) return json({ conversation, messages: [{ id: 'result', role: 'assistant', content: 'The note says: take a little time to think.' }] });
+    if (path.endsWith('/approval')) {
+      approvals++;
+      expect(request.postDataJSON()).toEqual({ requestId: 'approve-note', choice: 'once' });
+      session!.run = { id: session!.run!.id, conversationId: conversation!.id, status: 'completed', output: 'The note says: take a little time to think.' };
+      session!.activity = 'Hermes finished';
+      return json({ session });
+    }
+    unexpected.push(path);
+    return route.fulfill({ status: 404, json: { error: { message: 'Unexpected fixture request' } } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Voice conversation', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Start voice conversation', exact: true })).toBeVisible();
+  expect(starts).toBe(0);
+  await page.screenshot({ path: `.dream-loop/voice-ready-${testInfo.project.name}.png`, animations: 'disabled' });
+  await page.getByRole('button', { name: 'Start voice conversation', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Mute microphone', exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Could you read the note on my Mac?', { exact: true })).toBeVisible();
+  await expect(page.getByText('Of course. Let me check with Hermes.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Speaking', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Mute microphone', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unmute microphone', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => !track.enabled))).toBe(true);
+  await page.getByRole('button', { name: 'Unmute microphone', exact: true }).click();
+  await page.getByRole('button', { name: 'Mute speaker', exact: true }).click();
+  await expect(page.getByText('Sound off', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Unmute speaker', exact: true }).click();
+  session!.run = { id: crypto.randomUUID(), conversationId: conversation!.id, status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: 'run_fixture', request_id: 'approve-note', description: 'Read the selected local note.', command: 'cat note.txt' } };
+  await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await expect(page.getByText('Hermes finished', { exact: true })).toBeVisible();
+  await page.screenshot({ path: `.dream-loop/voice-active-${testInfo.project.name}.png`, animations: 'disabled' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.getByRole('button', { name: 'End call', exact: true }).click();
+  await expect(page.getByText('0:12 · Voice usage confirmed', { exact: true })).toBeVisible({ timeout: 10_000 });
+  expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => track.readyState === 'ended'))).toBe(true);
+  const commands = await page.evaluate(() => (window as any).__rioFixturePeer.commands.map((command: { type: string }) => command.type));
+  expect(commands).toContain('session.input_audio.mute');
+  expect(commands).toContain('session.input_audio.unmute');
+  expect(commands).not.toContain('session.start');
+  expect(starts).toBe(1); expect(closeRequests).toBe(1); expect(approvals).toBe(1);
+  expect(unexpected).toEqual([]); expect(errors).toEqual([]);
+  await page.getByRole('button', { name: 'Back to conversation', exact: true }).click();
+  await expect(page.getByText('The note says: take a little time to think.', { exact: true })).toBeVisible();
+  await page.evaluate(() => { (window as any).__rioFixturePeer.peer.close(); void (window as any).__rioFixturePeer.context.close(); });
+  await page.getByRole('button', { name: 'Voice conversation', exact: true }).click();
+  await page.getByRole('button', { name: 'Start voice conversation', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Mute microphone', exact: true })).toBeVisible();
+  await page.reload();
+  const beacon = await page.evaluate(() => JSON.parse(sessionStorage.getItem('rio-fixture-beacon') || 'null'));
+  expect(beacon).toEqual({ url: `/api/voice/sessions/${session!.id}/close`, accepted: true });
+  expect(await page.evaluate(() => (window as any).__rioCapturedTracks)).toBeUndefined();
+  expect(starts).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+test('opens voice configuration without requesting audio or creating a session', async ({ page }) => {
+  const unexpected: string[] = [];
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/gateways') return route.fulfill({ json: { gateways: [gateway] } });
+    if (path === '/api/conversations') return route.fulfill({ json: { conversations: [] } });
+    if (path === '/api/voice/settings') return route.fulfill({ json: { settings: null } });
+    if (path === '/api/voice/sessions/current') return route.fulfill({ json: { session: null } });
+    unexpected.push(path);
+    return route.fulfill({ status: 500 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Voice conversation', exact: true }).click();
+  await page.getByRole('button', { name: 'Set up your voice', exact: true }).click();
+  await expect(page.getByLabel('Azure endpoint', { exact: true })).toBeVisible();
+  expect(unexpected).toEqual([]);
+});
+
+test('handles microphone denial before creating any session', async ({ page }) => {
+  const unexpected: string[] = [];
+  await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied by fixture', 'NotAllowedError'); }; });
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/gateways') return route.fulfill({ json: { gateways: [gateway] } });
+    if (path === '/api/conversations' && route.request().method() === 'GET') return route.fulfill({ json: { conversations: [] } });
+    if (path === '/api/voice/settings') return route.fulfill({ json: { settings: configuration } });
+    if (path === '/api/voice/sessions/current') return route.fulfill({ json: { session: null } });
+    unexpected.push(path);
+    return route.fulfill({ status: 500 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Voice conversation', exact: true }).click();
+  await page.getByRole('button', { name: 'Start voice conversation', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Allow microphone access for Rio');
+  await expect(page.getByRole('button', { name: 'Talk again', exact: true })).toBeVisible();
+  expect(unexpected).toEqual([]);
+});

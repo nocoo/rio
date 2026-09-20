@@ -160,5 +160,23 @@ export function useRio() {
     try { await api(`/runs/${run.id}/approval`, { requestId: approval.request_id, choice }); if (revision.current === version) setApproval(null); }
     catch (e) { if (revision.current === version) setError((e as Error).message); }
   }
-  return { gateways, gatewayId, gateway: gateways.find(g => g.id === gatewayId), conversations, conversation, messages, stream, run, activity, approval, error, setError, loading, sending, pending, retry, busy: active(run), refresh, newConversation, openConversation, send, stop, resolveApproval };
+  async function prepareVoiceConversation() {
+    if (submitting.current || pending || active(run)) throw new Error('Let the current task finish before starting a voice call.');
+    if (conversation) return conversation;
+    if (!gatewayId) throw new Error('Choose a Hermes gateway before starting a call.');
+    const version = revision.current;
+    const data = await api<{ conversation: Conversation }>('/conversations', { gatewayId, title: 'A voice conversation' });
+    if (revision.current !== version) throw new Error('The selected conversation changed. Start the call again from your chosen agent.');
+    viewId.current = data.conversation.id; setConversation(data.conversation);
+    void refresh().catch(() => {});
+    return data.conversation;
+  }
+  async function recoverVoiceConversation(id: string) {
+    try {
+      const item = conversation?.id === id ? conversation : conversations.find(item => item.id === id) || (await api<{ conversation: Conversation }>(`/conversations/${id}`)).conversation;
+      await openConversation(item);
+      await refresh();
+    } catch (e) { setError((e as Error).message); }
+  }
+  return { gateways, gatewayId, gateway: gateways.find(g => g.id === gatewayId), conversations, conversation, messages, stream, run, activity, approval, error, setError, loading, sending, pending, retry, busy: active(run), refresh, newConversation, openConversation, send, stop, resolveApproval, prepareVoiceConversation, recoverVoiceConversation };
 }

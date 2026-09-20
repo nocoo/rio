@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ArrowUpRight, AudioLines, Check, ChevronRight, CircleHelp, Globe2, Laptop, LoaderCircle, Plus, ShieldCheck, X } from 'lucide-react';
 import type { Diagnostic, Gateway, GatewayInput } from '../shared/types';
@@ -6,10 +6,12 @@ import { api } from './api';
 import { VoiceSettings } from './VoiceSettings';
 
 const blank: GatewayInput = { name: '', machine: '', profile: 'default', url: '', accessClientId: '', accessClientSecret: '', apiKey: '' };
-export function Settings({ open, onOpenChange, gateways, refresh }: { open: boolean; onOpenChange: (open: boolean) => void; gateways: Gateway[]; refresh: () => Promise<void> }) {
+export type SettingsSection = 'gateways' | 'voice' | 'guide';
+export function Settings({ open, onOpenChange, gateways, refresh, initialSection = 'gateways' }: { open: boolean; onOpenChange: (open: boolean) => void; gateways: Gateway[]; refresh: () => Promise<void>; initialSection?: SettingsSection }) {
   const [editing, setEditing] = useState<Gateway | 'new' | null>(null);
   const [form, setForm] = useState<GatewayInput>(blank);
-  const [section, setSection] = useState<'gateways' | 'voice' | 'guide'>('gateways');
+  const [section, setSection] = useState<SettingsSection>(initialSection);
+  useEffect(() => { if (open) setSection(initialSection); }, [open, initialSection]);
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
   const [diagnostic, setDiagnostic] = useState<{ id: string; value: Diagnostic } | null>(null);
