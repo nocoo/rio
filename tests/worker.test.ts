@@ -286,7 +286,7 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     await expect.poll(async () => (await data(`${path}/heartbeat`, { connected: true })).session.run.status, { timeout: 8000 }).toBe('waiting_for_approval');
     expect((await request(`/api/runs/${runId}/approval`, { body: { requestId: 'outdated-approval', choice: 'once' } })).status).toBe(409);
     await data(`/api/runs/${runId}/approval`, { requestId: 'voice-approval', choice: 'once' });
-    expect(calls.at(-1)!.body).toEqual({ request_id: 'voice-approval', choice: 'once' });
+    expect(calls.filter(call => call.path === `/v1/runs/${hermesId}/approval`).at(-1)?.body).toEqual({ request_id: 'voice-approval', choice: 'once' });
     states.set(hermesId, { status: 'completed', output: 'Verified nonce: voice-fixture-42. 已经确认工具结果。'.repeat(30) });
     await expect.poll(() => voiceCommands.filter(command => command.type === 'session.commentary.append' && command.delegation_id === 'delegate_correction').length, { timeout: 8000 }).toBeGreaterThan(0);
     const results = voiceCommands.filter(command => command.type === 'session.commentary.append' && command.delegation_id === 'delegate_correction');
