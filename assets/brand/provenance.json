@@ -1,0 +1,37 @@
+{
+  "project": "rio",
+  "study": "artwork/logo-family/rio/2026-09-20-01",
+  "sourceRepository": "https://github.com/nocoo/hexly.ai",
+  "finishing": "01",
+  "model": "gpt-image-2.5-sunburst",
+  "acceptance": "owner-delegated batch acceptance",
+  "ownerReviewedExactBytes": false,
+  "generatedImageSha256": "c26999e638b0a2521c96af045156654c15fbaa112dd1b9411421b9b72fbdee6d",
+  "files": [
+    {
+      "path": "logo.png",
+      "role": "Canonical transparent foreground",
+      "sha256": "0834a5edcbb7a68bddee2d8e8dd67542ef4e5ea6c5ec4b8b9d0611b196aac55d",
+      "bytes": 3484953,
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "path": "assets/brand/icon.png",
+      "role": "Square large presentation",
+      "sha256": "b87187e7139e16ae8d4ad4f0be5db168f38d5dd1b11bc0ba8da5d187d31b77ed",
+      "bytes": 4783466,
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "path": "assets/brand/icon-rounded.png",
+      "role": "Rounded large presentation",
+      "sha256": "c00f72d9a1b5a1a3de0118a5818cdc1f694c1345035a4dfae21a6ce33a1480e3",
+      "bytes": 4661770,
+      "width": 2048,
+      "height": 2048
+    }
+  ],
+  "scope": "Local root Logo and independent presentation assets. Concurrent uncommitted application files are preserved; consumer integration is a separate handoff."
+}
