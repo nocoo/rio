@@ -135,6 +135,14 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
   await page.screenshot({ path: `.dream-loop/voice-active-${testInfo.project.name}.png`, animations: 'disabled' });
   await toggleDebug();
   await expect(page.getByText('Task complete', { exact: true })).toBeVisible();
+  session!.run = { ...session!.run!, status: 'failed', error: 'The requested file is unavailable.' };
+  session!.activity = 'Check task history';
+  await expect(page.getByLabel('Tool activity', { exact: true })).toContainText('Task needs attention');
+  await expect(page.getByRole('alert')).toHaveText('The requested file is unavailable.');
+  session!.run = { ...session!.run!, status: 'completed', error: undefined };
+  session!.activity = 'Task complete';
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.screenshot({ path: `.dream-loop/voice-debug-${testInfo.project.name}.png`, animations: 'disabled' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await page.getByRole('button', { name: 'End call', exact: true }).click();
   await expect(page.getByText('0:12 · Voice usage confirmed', { exact: true })).toBeVisible({ timeout: 10_000 });

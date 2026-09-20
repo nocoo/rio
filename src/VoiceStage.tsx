@@ -19,6 +19,7 @@ export function VoiceStage({ vm, gateway, debug, loading, blocked, configure, op
   const name = active || closing || recovered ? vm.session?.agentName || gateway?.name : gateway?.name;
   const task = vm.session?.run;
   const taskBusy = !!task && ['queued', 'running', 'waiting_for_approval', 'stopping'].includes(task.status);
+  const taskLabel = !task || taskBusy ? 'Task in progress' : task.status === 'completed' ? 'Task complete' : task.status === 'cancelled' ? 'Task stopped' : 'Task needs attention';
   const turns = voiceTurns(vm.fragments).slice(-10);
   const speaking = vm.levels.output > .045 && !vm.quiet;
   const error = vm.error || vm.session?.error || (task?.status === 'failed' ? task.error || 'This task could not finish. Open the text conversation to review it.' : '');
@@ -45,7 +46,7 @@ export function VoiceStage({ vm, gateway, debug, loading, blocked, configure, op
 
     <div className="voice-notices">
       {vm.playbackBlocked && <button className="playback-prompt" onClick={() => void vm.enablePlayback()}><Volume2 size={18} /> Tap to hear {name}</button>}
-      {debug && (task || vm.session?.activity) && <div className="voice-task" aria-label="Tool activity"><span className="task-symbol">{taskBusy ? <LoaderCircle size={17} className="spin" /> : <Check size={17} />}</span><div><strong>{vm.session?.agentName || name} · {taskBusy ? 'Task in progress' : 'Task complete'}</strong><span>{task?.approval ? 'Your permission is needed' : vm.session?.activity || task?.status}</span></div><span className="debug-tag" role="img" aria-label="Debug activity" title="Debug activity"><SquareTerminal size={15} strokeWidth={1.5} aria-hidden="true" /></span></div>}
+      {debug && (task || vm.session?.activity) && <div className="voice-task" aria-label="Tool activity"><span className="task-symbol">{taskBusy ? <LoaderCircle size={17} className="spin" /> : task?.status === 'completed' ? <Check size={17} /> : <Square size={15} />}</span><div><strong>{vm.session?.agentName || name} · {taskLabel}</strong><span>{task?.approval ? 'Your permission is needed' : vm.session?.activity || task?.status}</span></div><span className="debug-tag" role="img" aria-label="Debug activity" title="Debug activity"><SquareTerminal size={15} strokeWidth={1.5} aria-hidden="true" /></span></div>}
       {task?.approval && <div className="approval-card voice-approval"><ShieldCheck size={21} /><div><h2>A moment for your permission.</h2><p>{task.approval.description || 'Review this action before it continues.'}</p>{task.approval.command && <pre>{task.approval.command}</pre>}<div className="approval-actions"><button className="subtle-button" disabled={vm.controlPending} onClick={() => void vm.control('approval', 'deny')}>Deny</button><button className="primary-button" disabled={vm.controlPending} onClick={() => void vm.control('approval', 'once')}>Allow once <Check size={15} /></button></div></div></div>}
       {error && <p className="error-banner" role="alert">{error}</p>}
       {blocked && !active && !starting && !closing && <button className="playback-prompt" onClick={openText}>Your text task is still open. Pick it up <ArrowUpRight size={17} /></button>}
