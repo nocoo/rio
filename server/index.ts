@@ -8,6 +8,7 @@ import { AppError } from './errors';
 import { hermes, hermesJson } from './hermes';
 import { conversationSelect, conversationView, gatewayView, runView, type ConversationRow, type GatewayRow, type RunRow } from './models';
 import { admitRun, submitRun, syncRun } from './runs';
+import { answerApproval } from './approvals';
 import { conversationMessages } from './conversation-messages';
 import { ownedConversation, ownedGateway, ownedRun } from './store';
 import { approvalSchema, assertOrigin, conversationSchema, gatewaySchema, parse, runSchema, steerSchema } from './validation';
@@ -73,11 +74,11 @@ const saveGateway: Handler<AppEnv> = async c => {
   const encrypted = await seal(credentials, c.env.ENCRYPTION_KEY, `${owner}:${id}`);
   const now = new Date().toISOString();
   if (existing) {
-    await c.env.DB.prepare('UPDATE gateways SET name = ?, machine = ?, profile = ?, url = ?, credentials = ?, voice = ?, prompt = ?, status = ?, verified_at = ? WHERE id = ? AND owner_id = ?')
-      .bind(input.name, input.machine, input.profile, input.url, encrypted, input.voice, input.prompt, connectionChanged ? 'unverified' : existing.status, connectionChanged ? null : existing.verified_at, id, owner).run();
+    await c.env.DB.prepare('UPDATE gateways SET name = ?, machine = ?, profile = ?, url = ?, credentials = ?, voice = ?, prompt = ?, approval_mode = ?, status = ?, verified_at = ? WHERE id = ? AND owner_id = ?')
+      .bind(input.name, input.machine, input.profile, input.url, encrypted, input.voice, input.prompt, input.approvalMode, connectionChanged ? 'unverified' : existing.status, connectionChanged ? null : existing.verified_at, id, owner).run();
   } else {
-    await c.env.DB.prepare('INSERT INTO gateways (id, owner_id, name, machine, profile, url, credentials, voice, prompt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, owner, input.name, input.machine, input.profile, input.url, encrypted, input.voice, input.prompt, now).run();
+    await c.env.DB.prepare('INSERT INTO gateways (id, owner_id, name, machine, profile, url, credentials, voice, prompt, approval_mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, owner, input.name, input.machine, input.profile, input.url, encrypted, input.voice, input.prompt, input.approvalMode, now).run();
   }
   return c.json({ gateway: gatewayView(await ownedGateway(c.env, owner, id)) }, existing ? 200 : 201);
 };
@@ -194,7 +195,7 @@ app.post('/api/runs/:id/:action', async c => {
   }
   if (action === 'approval') {
     const approval = parse(approvalSchema, body);
-    await hermesJson(c.env, gateway, `/v1/runs/${admitted.hermes_id}/approval`, { method: 'POST', body: { request_id: approval.requestId, choice: approval.choice } });
+    await answerApproval(c.env, gateway, admitted, approval);
     return c.json({ resolved: true });
   }
   throw new AppError(404, 'ACTION_NOT_FOUND', 'This task action does not exist.');

@@ -43,7 +43,9 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
   const [levels, setLevels] = useState({ input: 0, output: 0 });
   const [elapsed, setElapsed] = useState(0);
   const [owned, setOwned] = useState(false);
-  const [controlPending, setControlPending] = useState(false);
+  const [controlPending, setControlPending] = useState<'stop' | 'once' | 'deny' | null>(null);
+  const controlRequest = useRef<string | null>(null);
+  const answeredApprovals = useRef(new Set<string>());
   const media = useRef<Media | null>(null);
   const current = useRef<VoiceSession | null>(null);
   const currentPhase = useRef<Phase>('loading');
@@ -70,6 +72,9 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
   }
 
   function applySession(value: VoiceSession) {
+    if (value.run?.approval && answeredApprovals.current.has(`${value.run.id}:${value.run.approval.request_id}`)) {
+      value = { ...value, run: { ...value.run, status: value.run.status === 'waiting_for_approval' ? 'running' : value.run.status, approval: undefined } };
+    }
     current.current = value; setSession(value);
     setFragments(previous => value.transcript.reduce(keepVoiceFragment, previous));
     if (!voiceIsOpen(value.status)) {
@@ -168,6 +173,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
     starting.current = true;
     const version = ++epoch.current;
     const valid = () => version === epoch.current;
+    controlRequest.current = null; answeredApprovals.current.clear(); setControlPending(null);
     setError(''); setMuted(false); setQuiet(false); setPlaybackBlocked(false); setFragments([]); setSession(null); current.current = null; setOwned(true); setElapsed(0); phaseTo('starting');
     let m: Media | null = null;
     try {
@@ -284,13 +290,18 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
 
   async function control(action: 'stop' | 'approval', choice?: 'once' | 'deny') {
     const run = current.current?.run;
-    if (!run || controlPending) return;
-    setControlPending(true); setError('');
+    if (!run || controlRequest.current || action === 'approval' && (!choice || !run.approval?.request_id)) return;
+    const sessionId = current.current!.id;
+    const key = `${run.id}:${action}:${run.approval?.request_id || ''}`;
+    controlRequest.current = key; setControlPending(action === 'approval' ? choice! : 'stop'); setError('');
     try {
-      const result = await api<{ session?: VoiceSession }>(`/runs/${run.id}/${action}`, action === 'approval' ? { requestId: run.approval?.request_id, choice } : {}, 'POST', AbortSignal.timeout(15_000));
-      if (result.session) applySession(result.session);
-    } catch (e) { setError(mediaError(e)); }
-    finally { setControlPending(false); }
+      const result = await api<{ session?: VoiceSession }>(`/runs/${run.id}/${action}`, action === 'approval' ? { requestId: run.approval?.request_id, choice } : {}, 'POST', AbortSignal.timeout(25_000));
+      if (current.current?.id === sessionId) {
+        if (action === 'approval') answeredApprovals.current.add(`${run.id}:${run.approval!.request_id}`);
+        if (result.session) applySession(result.session);
+      }
+    } catch (e) { if (current.current?.id === sessionId) setError(mediaError(e)); }
+    finally { if (controlRequest.current === key) { controlRequest.current = null; setControlPending(null); } }
   }
 
   return { phase, settings, session, fragments, error, muted, quiet, playbackBlocked, levels, elapsed, owned, controlPending, start, end, toggleMic, toggleSpeaker, enablePlayback, control, refreshSettings, reset };

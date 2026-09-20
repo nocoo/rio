@@ -22,6 +22,7 @@ export const gatewaySchema = z.object({
   apiKey: z.string().trim().max(2048),
   voice: z.enum(liveVoices),
   prompt: z.string().trim().max(4000),
+  approvalMode: z.enum(['ask', 'auto']),
 }).strict();
 
 export const conversationSchema = z.object({ gatewayId: idSchema, title: z.string().trim().min(1).max(100).optional() }).strict();

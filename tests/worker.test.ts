@@ -8,7 +8,7 @@ import { defaultAgentPrompt } from '../shared/voice';
 
 const origin = 'https://rio.example.com';
 const audience = 'rio-test-audience';
-const agentDefaults = { voice: 'marin', prompt: defaultAgentPrompt };
+const agentDefaults = { voice: 'marin', prompt: defaultAgentPrompt, approvalMode: 'ask' };
 const credentials = { accessClientId: 'test-client', accessClientSecret: 'test-access-secret', apiKey: 'test-hermes-secret' };
 const submitted = new Map<string, string>();
 const states = new Map<string, Record<string, unknown>>();
@@ -16,6 +16,7 @@ const calls: { path: string; host: string; body?: Record<string, unknown> }[] = 
 let uncertainAdmission = false;
 let uncertainSteer = false;
 let unavailableStatus = false;
+let approvalOutcome: 'confirmed' | 'unavailable' | 'mismatched' = 'confirmed';
 let streamCount = 0;
 let worker: Miniflare;
 let alice: string;
@@ -87,6 +88,10 @@ beforeAll(async () => {
     const [, , , id, action] = url.pathname.split('/');
     if (action === 'events') { streamCount++; return new RuntimeResponse(`data: ${JSON.stringify({ event: 'message.delta', run_id: id, delta: 'Hello' })}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } }); }
     if (action === 'steer' && uncertainSteer) { uncertainSteer = false; return new RuntimeResponse('', { status: 503 }); }
+    if (action === 'approval') {
+      if (approvalOutcome === 'unavailable') return new RuntimeResponse('', { status: 503 });
+      return RuntimeResponse.json({ resolved: 1, request_id: approvalOutcome === 'mismatched' ? 'another-request' : body!.request_id, run_id: id, choice: body!.choice });
+    }
     if (action) return RuntimeResponse.json({ accepted: true });
     if (states.has(id)) return unavailableStatus ? new RuntimeResponse('', { status: 503 }) : RuntimeResponse.json(states.get(id));
     return new RuntimeResponse('Unmocked request', { status: 500 });
@@ -175,6 +180,7 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     const cherry = (await data('/api/gateways', { name: 'Cherry', machine: 'Mac', profile: 'cherry', url: 'https://cherry.example.com', ...agentDefaults, voice: 'cedar', prompt: 'Speak in short, friendly sentences.', ...credentials })).gateway;
     const listed = await data('/api/gateways');
     expect(listed.gateways).toHaveLength(2);
+    expect(listed.gateways.every((gateway: { approvalMode: string }) => gateway.approvalMode === 'ask')).toBe(true);
     for (const secret of Object.values(credentials)) expect(JSON.stringify(listed)).not.toContain(secret);
     const db = await worker.getD1Database('DB');
     const stored = await db.prepare('SELECT credentials FROM gateways WHERE id = ?').bind(mongo.id).first<{ credentials: string }>();
@@ -184,7 +190,7 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     expect((await request(`/api/gateways/${mongo.id}/test`, { body: {}, token: bob })).status).toBe(404);
     expect(calls).toHaveLength(previous);
     expect((await data(`/api/gateways/${mongo.id}/test`, {})).diagnostic.status).toBe('connected');
-    const persona = { name: 'Mongo', machine: 'Mac', profile: 'default', url: mongo.url, voice: 'willow', prompt: 'Ask thoughtful follow-up questions.', accessClientId: '', accessClientSecret: '', apiKey: '' };
+    const persona = { name: 'Mongo', machine: 'Mac', profile: 'default', url: mongo.url, voice: 'willow', prompt: 'Ask thoughtful follow-up questions.', approvalMode: 'ask', accessClientId: '', accessClientSecret: '', apiKey: '' };
     expect((await request(`/api/gateways/${mongo.id}`, { method: 'PUT', body: persona, token: bob })).status).toBe(404);
     const updated = await request(`/api/gateways/${mongo.id}`, { method: 'PUT', body: persona });
     expect(updated.status).toBe(200);
@@ -249,6 +255,72 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     expect((await data(path, { input: 'Continue.', requestId: crypto.randomUUID() })).run.id).not.toBe(first.run.id);
   });
 
+  it('snapshots tool permissions for each task and approves exact requests only once', async () => {
+    const input = { name: 'Policy fixture', machine: 'Mac', profile: 'policy', url: 'https://mongo.example.com', ...agentDefaults, ...credentials };
+    const gateway = (await data('/api/gateways', input)).gateway;
+    const conversation = (await data('/api/conversations', { gatewayId: gateway.id })).conversation;
+    const first = (await data(`/api/conversations/${conversation.id}/runs`, { input: 'Manual task', requestId: crypto.randomUUID() })).run;
+    const firstHermes = [...submitted.values()].at(-1)!;
+    const auto = { ...input, approvalMode: 'auto' };
+    expect((await request(`/api/gateways/${gateway.id}`, { method: 'PUT', body: auto, token: bob })).status).toBe(404);
+    expect((await data('/api/gateways')).gateways.find((item: { id: string }) => item.id === gateway.id).approvalMode).toBe('ask');
+    expect((await request(`/api/gateways/${gateway.id}`, { method: 'PUT', body: { ...auto, approvalMode: 'invalid' } })).status).toBe(400);
+    expect((await request(`/api/gateways/${gateway.id}`, { method: 'PUT', body: auto })).status).toBe(200);
+    states.set(firstHermes, { status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: firstHermes, request_id: 'manual-policy', choices: ['once', 'deny'] } });
+    expect((await data(`/api/runs/${first.id}`)).run).toMatchObject({ approvalMode: 'ask', status: 'waiting_for_approval' });
+    expect(calls.filter(call => call.path === `/v1/runs/${firstHermes}/approval`)).toHaveLength(0);
+    states.set(firstHermes, { status: 'completed' });
+    await data(`/api/runs/${first.id}`);
+    const run = (await data(`/api/conversations/${conversation.id}/runs`, { input: 'Automatic task', requestId: crypto.randomUUID() })).run;
+    const hermesId = [...submitted.values()].at(-1)!;
+    expect(run.approvalMode).toBe('auto');
+    expect((await request(`/api/gateways/${gateway.id}`, { method: 'PUT', body: input })).status).toBe(200);
+    const path = `/api/runs/${run.id}`;
+    const responses = () => calls.filter(call => call.path === `/v1/runs/${hermesId}/approval`);
+    const pending = (requestId: string, choices = ['once', 'deny']) => states.set(hermesId, { status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: hermesId, request_id: requestId, choices } });
+    pending('automatic-1');
+    expect((await request(path, { token: bob })).status).toBe(404);
+    expect(responses()).toHaveLength(0);
+    const concurrent = await Promise.all([data(path), data(path), data(path)]);
+    for (const result of concurrent) { expect(result.run.status).toBe('running'); expect(result.run.approval).toBeUndefined(); }
+    expect(responses()).toHaveLength(1);
+    expect(responses()[0].body).toEqual({ request_id: 'automatic-1', choice: 'once' });
+    await data(`${path}/approval`, { requestId: 'automatic-1', choice: 'once' });
+    expect((await request(`${path}/approval`, { body: { requestId: 'automatic-1', choice: 'deny' } })).status).toBe(409);
+    expect((await data(path)).run.approval).toBeUndefined();
+    expect(responses()).toHaveLength(1);
+    pending('automatic-2');
+    expect((await data(path)).run.approval).toBeUndefined();
+    expect(responses().at(-1)!.body).toEqual({ request_id: 'automatic-2', choice: 'once' });
+    expect(responses()).toHaveLength(2);
+    pending('deny-only', ['deny']);
+    expect((await data(path)).run.approval.request_id).toBe('deny-only');
+    expect(responses()).toHaveLength(2);
+    await data(`${path}/approval`, { requestId: 'deny-only', choice: 'deny' });
+    expect(responses().at(-1)!.body).toEqual({ request_id: 'deny-only', choice: 'deny' });
+  });
+
+  it('leaves uncertain automatic approvals for explicit review without retrying them', async () => {
+    const gateway = (await data('/api/gateways', { name: 'Uncertain policy', machine: 'Mac', profile: 'uncertain', url: 'https://mongo.example.com', ...agentDefaults, approvalMode: 'auto', ...credentials })).gateway;
+    for (const outcome of ['unavailable', 'mismatched'] as const) {
+      const conversation = (await data('/api/conversations', { gatewayId: gateway.id })).conversation;
+      const run = (await data(`/api/conversations/${conversation.id}/runs`, { input: 'Check permissions', requestId: crypto.randomUUID() })).run;
+      const hermesId = [...submitted.values()].at(-1)!;
+      const path = `/api/runs/${run.id}`;
+      const responses = () => calls.filter(call => call.path === `/v1/runs/${hermesId}/approval`);
+      states.set(hermesId, { status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: hermesId, request_id: 'uncertain-request' } });
+      try {
+        approvalOutcome = outcome;
+        expect((await request(path)).status).toBe(outcome === 'unavailable' ? 503 : 502);
+      } finally { approvalOutcome = 'confirmed'; }
+      for (let i = 0; i < 2; i++) expect((await data(path)).run.approval.request_id).toBe('uncertain-request');
+      expect(responses()).toHaveLength(1);
+      await data(`${path}/approval`, { requestId: 'uncertain-request', choice: 'once' });
+      expect(responses()).toHaveLength(2);
+      expect((await data(path)).run.approval).toBeUndefined();
+    }
+  });
+
   it('owns Azure delegation, uses the chosen Hermes profile once, and confirms cumulative final usage', async () => {
     const gateway = (await data('/api/gateways')).gateways.find((item: { profile: string }) => item.profile === 'cherry');
     const conversation = (await data('/api/conversations', { gatewayId: gateway.id })).conversation;
@@ -297,10 +369,13 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     states.set(hermesId, { status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: hermesId, request_id: 'voice-approval', command: 'read fixture' } });
     await expect.poll(async () => (await data(`${path}/heartbeat`, { connected: true })).session.run.status, { timeout: 8000 }).toBe('waiting_for_approval');
     expect((await request(`/api/runs/${runId}/approval`, { body: { requestId: 'outdated-approval', choice: 'once' } })).status).toBe(409);
+    const approved = await data(`/api/runs/${runId}/approval`, { requestId: 'voice-approval', choice: 'once' });
+    expect(approved.session.run.approval).toBeUndefined();
     await data(`/api/runs/${runId}/approval`, { requestId: 'voice-approval', choice: 'once' });
+    expect(calls.filter(call => call.path === `/v1/runs/${hermesId}/approval`)).toHaveLength(1);
     expect(calls.filter(call => call.path === `/v1/runs/${hermesId}/approval`).at(-1)?.body).toEqual({ request_id: 'voice-approval', choice: 'once' });
     states.set(hermesId, { status: 'completed', output: 'Verified nonce: voice-fixture-42. 已经确认工具结果。'.repeat(30) });
-    await expect.poll(() => voiceCommands.filter(command => command.type === 'session.commentary.append' && command.delegation_id === 'delegate_correction').length, { timeout: 8000 }).toBeGreaterThan(0);
+    await expect.poll(() => voiceCommands.filter(command => command.type === 'session.commentary.append' && command.delegation_id === 'delegate_correction').map(command => command.content).join(''), { timeout: 8000 }).toContain('Verified nonce: voice-fixture-42.');
     const results = voiceCommands.filter(command => command.type === 'session.commentary.append' && command.delegation_id === 'delegate_correction');
     expect(results.map(command => command.content).join('')).toContain('Verified nonce: voice-fixture-42.');
     for (const command of results) expect(new TextEncoder().encode(command.content).length).toBeLessThanOrEqual(480);
@@ -318,6 +393,31 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     expect(submitted.size).toBe(before + 1);
     expect((await data('/api/voice/sessions/current')).session).toBeNull();
   }, 25_000);
+
+  it('automatically answers voice task permissions without announcing a manual prompt', async () => {
+    const gateway = (await data('/api/gateways', { name: 'Automatic voice', machine: 'Mac', profile: 'voice-auto', url: 'https://cherry.example.com', ...agentDefaults, approvalMode: 'auto', ...credentials })).gateway;
+    const conversation = (await data('/api/conversations', { gatewayId: gateway.id })).conversation;
+    const id = crypto.randomUUID();
+    await data('/api/voice/sessions', { requestId: id, conversationId: conversation.id, sdp: 'v=0\r\ns=auto-voice-fixture\r\n' });
+    const path = `/api/voice/sessions/${id}`;
+    const before = submitted.size;
+    const commandsBefore = voiceCommands.length;
+    providerSocket.send(JSON.stringify({ type: 'session.input_transcript.delta', delta: 'Read the fixture file.', start_ms: 100, end_ms: 500 }));
+    providerSocket.send(JSON.stringify({ type: 'session.delegation.created', offset_ms: 600, delegation: { id: 'automatic_voice', target: 'client' } }));
+    await expect.poll(() => submitted.size, { timeout: 8000 }).toBe(before + 1);
+    const hermesId = [...submitted.values()].at(-1)!;
+    states.set(hermesId, { status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: hermesId, request_id: 'automatic-voice-request', choices: ['once', 'deny'] } });
+    const responses = () => calls.filter(call => call.path === `/v1/runs/${hermesId}/approval`);
+    await expect.poll(responses, { timeout: 8000 }).toHaveLength(1);
+    expect(responses()[0].body).toEqual({ request_id: 'automatic-voice-request', choice: 'once' });
+    const { session } = await data(`${path}/heartbeat`, { connected: true });
+    expect(session.run).toMatchObject({ approvalMode: 'auto', status: 'running' });
+    expect(session.run.approval).toBeUndefined();
+    expect(voiceCommands.slice(commandsBefore).some(command => String(command.content).includes('needs your permission'))).toBe(false);
+    states.set(hermesId, { status: 'completed', output: 'The fixture is ready.' });
+    await data(`${path}/close`, {});
+    await expect.poll(async () => (await data(`${path}/status`)).session.status).toBe('closed');
+  }, 15_000);
 
   it('recovers transient voice failures quietly and preserves unconfirmed correction warnings', async () => {
     const gateway = (await data('/api/gateways')).gateways[0];

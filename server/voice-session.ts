@@ -13,6 +13,7 @@ import { ownedConversation, ownedGateway, ownedRun } from './store';
 import { approvalSchema, idSchema, parse, steerSchema } from './validation';
 import { appendChunks, transcriptContext } from './voice-context';
 import { voiceSettings, type VoiceSettingsRow } from './voice-settings';
+import { answerApproval } from './approvals';
 
 export const voiceStartSchema = z.object({ requestId: idSchema, conversationId: idSchema, sdp: z.string().min(20).max(24_000).startsWith('v=0') }).strict();
 const fragmentSchema = z.object({ delta: z.string().min(1).max(4000), start_ms: z.number().nonnegative(), end_ms: z.number().nonnegative() });
@@ -41,7 +42,7 @@ interface StoredSession extends SessionView {
   requestedThroughMs: number;
   closingAt: number | null;
   delegations: Delegation[];
-  task: { runId: string; delegationId: string; delivered: boolean; stopped: boolean; resultSafe: boolean } | null;
+  task: { runId: string; delegationId: string; delivered: boolean; stopped: boolean; resultSafe: boolean; notifiedApproval: string | null } | null;
   pendingAppends: string[];
   greeted: boolean;
 }
@@ -291,6 +292,11 @@ export class VoiceSession extends DurableObject<Env> {
         const synced = await syncRun(this.env, gateway, conversation, await ownedRun(this.env, s.owner, s.task.runId));
         s.run = { ...runView(synced), ...(synced.approval ? { approval: synced.approval } : {}) };
         if (s.task.stopped && !terminalStatuses.includes(s.run.status)) s.run.status = 'stopping';
+        if (s.run.approval?.request_id && s.task.notifiedApproval !== s.run.approval.request_id) {
+          s.task.notifiedApproval = s.run.approval.request_id;
+          s.activity = 'Your permission is needed';
+          this.append('commentary', s.task.delegationId, 'This task needs your permission. Review the exact action on screen and choose Allow once or Deny.');
+        }
       }
       if (s.status !== 'active') return;
       for (const delegation of s.delegations.filter(item => item.state === 'pending')) {
@@ -328,7 +334,7 @@ export class VoiceSession extends DurableObject<Env> {
           });
           delegation.state = 'applied';
           s.requestedThroughMs = context.userEndMs;
-          s.task = { runId: run.id, delegationId: delegation.id, delivered: false, stopped: false, resultSafe: true };
+          s.task = { runId: run.id, delegationId: delegation.id, delivered: false, stopped: false, resultSafe: true, notifiedApproval: null };
           s.run = runView(run);
           s.activity = 'Working on your request';
           await this.persist();
@@ -399,11 +405,6 @@ export class VoiceSession extends DurableObject<Env> {
         s.activity = `Using ${tool}`;
         this.append('thinking', s.task.delegationId, 'You are using a tool. The task is still in progress.');
       }
-      if (event.event === 'approval.request') {
-        s.activity = 'Your permission is needed';
-        if (s.run) s.run = { ...s.run, status: 'waiting_for_approval', approval: event };
-        this.append('commentary', s.task.delegationId, 'This task needs your permission. Review the exact action on screen and choose Allow once or Deny.');
-      }
       if (event.event.startsWith('run.') || event.event === 'approval.request') this.wake();
     };
     events.onerror = () => { events.close(); if (this.events === events) this.events = null; this.wake(); };
@@ -416,13 +417,14 @@ export class VoiceSession extends DurableObject<Env> {
     const input = action === '/approval' ? parse(approvalSchema, body) : action === '/steer' ? parse(steerSchema, body) : parse(z.object({}).strict(), body);
     const conversation = await ownedConversation(this.env, s.owner, s.conversationId);
     const gateway = await ownedGateway(this.env, s.owner, conversation.gateway_id);
-    const run = await syncRun(this.env, gateway, conversation, await ownedRun(this.env, s.owner, task.runId));
+    const stored = await ownedRun(this.env, s.owner, task.runId);
+    const run = action === '/approval' ? stored : await syncRun(this.env, gateway, conversation, stored);
     if (s.status !== 'active' || s.task !== task) throw new AppError(409, 'VOICE_TASK_CHANGED', 'The active task changed. Refresh its status before controlling it.');
     if (terminalStatuses.includes(run.status)) { s.run = runView(run); await this.persist(); return; }
     if (action === '/approval') {
       const approval = parse(approvalSchema, input);
-      if (run.status !== 'waiting_for_approval' || run.approval?.request_id !== approval.requestId) throw new AppError(409, 'APPROVAL_CHANGED', 'That approval is no longer pending. Refresh the task before deciding.');
-      await hermesJson(this.env, gateway, `/v1/runs/${run.hermes_id}/approval`, { method: 'POST', body: { request_id: approval.requestId, choice: approval.choice } });
+      await answerApproval(this.env, gateway, run, approval);
+      s.run = { ...runView(run), status: 'running' };
       s.activity = approval.choice === 'once' ? 'Permission sent' : 'Permission denied';
     } else if (action === '/stop') {
       task.stopped = true;

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import type { Conversation, Gateway } from '../../shared/types';
 import { defaultAgentPrompt, type VoiceSession, type VoiceSettings } from '../../shared/voice';
 
-const gateway: Gateway = { id: 'f593b643-4a6b-4dd7-a1b8-1d8b98b90b1a', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt };
+const gateway: Gateway = { id: 'f593b643-4a6b-4dd7-a1b8-1d8b98b90b1a', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt, approvalMode: 'ask' };
 const configuration: VoiceSettings = { endpoint: 'https://fixture.openai.azure.com', deployment: 'gpt-live-1', hasKey: true, updatedAt: new Date().toISOString() };
 
 test('carries WebRTC audio without Web Audio, shows captions, and releases the microphone on hangup', async ({ page }, testInfo) => {
@@ -11,6 +11,9 @@ test('carries WebRTC audio without Web Audio, shows captions, and releases the m
   let starts = 0;
   let closeRequests = 0;
   let approvals = 0;
+  let statusRequests = 0;
+  let confirmApproval!: () => void;
+  const pendingApproval = new Promise<void>(resolve => { confirmApproval = resolve; });
   const errors: string[] = [];
   const unexpected: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -84,12 +87,13 @@ test('carries WebRTC audio without Web Audio, shows captions, and releases the m
       setTimeout(() => { session!.status = 'closed'; session!.usageSeconds = 12; session!.usageFinal = true; }, 300);
       return json({ session });
     }
-    if (session && (path.endsWith('/heartbeat') || path.endsWith('/status'))) return json({ session });
+    if (session && (path.endsWith('/heartbeat') || path.endsWith('/status'))) { statusRequests++; return json({ session }); }
     if (conversation && path === `/api/conversations/${conversation.id}`) return json({ conversation, messages: [{ id: 'result', role: 'assistant', content: 'The note says: take a little time to think.' }] });
     if (path.endsWith('/approval')) {
       approvals++;
       expect(request.postDataJSON()).toEqual({ requestId: 'approve-note', choice: 'once' });
-      session!.run = { id: session!.run!.id, conversationId: conversation!.id, status: 'completed', output: 'The note says: take a little time to think.' };
+      await pendingApproval;
+      session!.run = { id: session!.run!.id, conversationId: conversation!.id, approvalMode: 'ask', status: 'completed', output: 'The note says: take a little time to think.' };
       session!.activity = 'Task complete';
       return json({ session });
     }
@@ -126,9 +130,24 @@ test('carries WebRTC audio without Web Audio, shows captions, and releases the m
   await toggleDebug();
   expect(closeRequests).toBe(0);
   expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => track.readyState === 'live' && track.enabled))).toBe(true);
-  session!.run = { id: crypto.randomUUID(), conversationId: conversation!.id, status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: 'run_fixture', request_id: 'approve-note', description: 'Read the selected local note.', command: 'cat note.txt' } };
+  session!.run = { id: crypto.randomUUID(), conversationId: conversation!.id, approvalMode: 'ask', status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: 'run_fixture', request_id: 'approve-note', description: 'Read the selected local note.', command: 'cat note.txt' } };
+  const pendingRun = session!.run;
   await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Deny', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toHaveAttribute('aria-busy', 'true');
+  await expect(page.getByRole('button', { name: 'Allow once', exact: true }).locator('.spin')).toBeVisible();
+  await page.getByRole('button', { name: 'Allow once', exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
+  expect(approvals).toBe(1);
+  confirmApproval();
+  await expect(page.locator('.approval-card')).toHaveCount(0);
+  const confirmedRun = session!.run;
+  const previousStatus = statusRequests;
+  session!.run = pendingRun;
+  await expect.poll(() => statusRequests).toBeGreaterThan(previousStatus);
+  await expect(page.locator('.approval-card')).toHaveCount(0);
+  session!.run = confirmedRun;
   await expect(page.getByLabel('Tool activity', { exact: true })).toHaveCount(0);
   session!.error = 'The task needs your attention.';
   await expect(page.getByRole('alert')).toHaveText('The task needs your attention.');

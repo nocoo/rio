@@ -1,5 +1,7 @@
 import type { LiveVoice } from './voice';
 
+export type ApprovalMode = 'ask' | 'auto';
+
 export interface Gateway {
   id: string;
   name: string;
@@ -10,6 +12,7 @@ export interface Gateway {
   status: 'connected' | 'unverified' | 'unavailable';
   voice: LiveVoice;
   prompt: string;
+  approvalMode: ApprovalMode;
 }
 
 export interface GatewayInput {
@@ -22,6 +25,7 @@ export interface GatewayInput {
   apiKey: string;
   voice: LiveVoice;
   prompt: string;
+  approvalMode: ApprovalMode;
 }
 
 export interface Conversation {
@@ -45,6 +49,7 @@ export interface Run {
   id: string;
   conversationId: string;
   status: RunStatus;
+  approvalMode: ApprovalMode;
   output?: string;
   error?: string;
   replayed?: boolean;

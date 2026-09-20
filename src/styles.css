@@ -208,6 +208,8 @@ button, input, textarea, summary { outline-offset: 4px; }
 .voice-select>svg:last-child { margin-left: auto; }
 .voice-menu { width: 210px; max-height: min(350px, var(--radix-dropdown-menu-content-available-height)); overflow-y: auto; text-transform: capitalize; }
 .voice-menu [role=menuitem] { justify-content: space-between; font-size: 14px; }
+.approval-select, .approval-menu { text-transform: none; }
+.approval-menu { width: 270px; max-width: calc(100vw - 40px); }
 .prompt-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 15px; }
 .prompt-box { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--field-bg); overflow: hidden; }
 .prompt-identity { font-size: 14px; color: var(--accent); padding: 15px 16px; margin: 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

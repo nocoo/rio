@@ -17,6 +17,9 @@ export function useRio() {
   const [stream, setStream] = useState('');
   const [activity, setActivity] = useState('');
   const [approval, setApproval] = useState<RunEvent | null>(null);
+  const [approvalPending, setApprovalPending] = useState<'once' | 'deny' | null>(null);
+  const approvalRequest = useRef<string | null>(null);
+  const answeredApprovals = useRef(new Set<string>());
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -59,11 +62,12 @@ export function useRio() {
     const current = () => !disposed && revision.current === version && viewId.current === currentRun.conversationId;
     const settle = async () => {
       if (!current() || polling) return;
+      clearTimeout(timer);
       polling = true;
       try {
         const data = await api<{ run: Run }>(`/runs/${currentRun.id}`);
         if (!current()) return;
-        setRun(data.run); setApproval(data.run.approval || null);
+        setRun(data.run); setApproval(data.run.approval && !answeredApprovals.current.has(`${currentRun.id}:${data.run.approval.request_id}`) ? data.run.approval : null);
         if (active(data.run)) {
           if (data.run.output !== undefined) setStream(data.run.output);
           setActivity(data.run.status === 'stopping' ? 'Stopping' : 'Thinking');
@@ -88,7 +92,11 @@ export function useRio() {
         if (event.event === 'message.delta') setStream(s => s + (event.delta || event.text || event.content || ''));
         if (event.event === 'tool.started') setActivity(`Using ${event.tool_name || event.tool || event.name || 'a tool'}`);
         if (event.event === 'tool.completed') setActivity('Thinking');
-        if (event.event === 'approval.request') setApproval(event);
+        if (event.event === 'approval.request' && !answeredApprovals.current.has(`${currentRun.id}:${event.request_id}`)) {
+          if (currentRun.approvalMode === 'auto') void settle();
+          else setApproval(event);
+        }
+        if (event.event === 'approval.responded') setApproval(previous => previous?.request_id === event.request_id ? null : previous);
         if (['run.completed', 'run.failed', 'run.cancelled', 'run.interrupted'].includes(event.event)) { source?.close(); void settle(); }
       };
       source.onerror = () => { source?.close(); if (current()) { setActivity('Checking task status'); void settle(); } };
@@ -96,6 +104,7 @@ export function useRio() {
     return () => { disposed = true; source?.close(); clearTimeout(timer); };
   }, [run?.id, loadMessages, refresh]);
   function clearView(id: string | null) {
+    approvalRequest.current = null; answeredApprovals.current.clear(); setApprovalPending(null);
     revision.current++; viewId.current = id; setMessages([]); setRun(null); setStream(''); setApproval(null); setError(''); setActivity(''); setPending(id ? pendingSends.current.get(id) || null : null);
   }
   function newConversation(id = gatewayId) { clearView(null); setGatewayId(id); setConversation(null); }
@@ -180,10 +189,20 @@ export function useRio() {
     catch (e) { if (revision.current === version) setError((e as Error).message); }
   }
   async function resolveApproval(choice: 'once' | 'deny') {
-    if (!run || !approval?.request_id) return;
+    if (!run || !approval?.request_id || approvalRequest.current) return;
     const version = revision.current;
-    try { await api(`/runs/${run.id}/approval`, { requestId: approval.request_id, choice }); if (revision.current === version) setApproval(null); }
+    const requestId = approval.request_id;
+    const key = `${run.id}:${requestId}`;
+    approvalRequest.current = key; setApprovalPending(choice); setError('');
+    try {
+      await api(`/runs/${run.id}/approval`, { requestId, choice }, 'POST', AbortSignal.timeout(25_000));
+      if (revision.current === version) {
+        answeredApprovals.current.add(key);
+        setApproval(previous => previous?.request_id === requestId ? null : previous);
+      }
+    }
     catch (e) { if (revision.current === version) setError((e as Error).message); }
+    finally { if (approvalRequest.current === key) { approvalRequest.current = null; setApprovalPending(null); } }
   }
   async function prepareVoiceConversation() {
     if (submitting.current || pending || active(run)) throw new Error('Let the current task finish before starting a voice call.');
@@ -203,5 +222,5 @@ export function useRio() {
       await refresh();
     } catch (e) { setError((e as Error).message); }
   }
-  return { gateways, gatewayId, gateway: gateways.find(g => g.id === gatewayId), conversations, conversation, messages, stream, run, activity, approval, error, setError, loading, sending, pending, retry, busy: active(run), refresh, newConversation, openConversation, send, stop, resolveApproval, prepareVoiceConversation, recoverVoiceConversation };
+  return { gateways, gatewayId, gateway: gateways.find(g => g.id === gatewayId), conversations, conversation, messages, stream, run, activity, approval, approvalPending, error, setError, loading, sending, pending, retry, busy: active(run), refresh, newConversation, openConversation, send, stop, resolveApproval, prepareVoiceConversation, recoverVoiceConversation };
 }

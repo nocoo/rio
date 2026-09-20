@@ -5,13 +5,14 @@ import { fingerprint } from './crypto';
 import { hermesJson } from './hermes';
 import { terminalStatuses, type ConversationRow, type GatewayRow, type RunRow } from './models';
 import { ownedRun } from './store';
+import { handleApproval } from './approvals';
 
 const admissionSchema = z.object({ run_id: z.string().regex(/^run_[a-f0-9]+$/), replayed: z.boolean().optional() });
 const statusSchema = z.object({
   status: z.enum(['queued', 'running', 'waiting_for_approval', 'stopping', 'completed', 'failed', 'cancelled', 'interrupted']),
   output: z.string().optional(),
   error: z.string().optional(),
-  approval: z.object({ event: z.string(), run_id: z.string(), request_id: z.string() }).passthrough().optional(),
+  approval: z.object({ event: z.string(), run_id: z.string(), request_id: z.string(), choices: z.array(z.string()).optional() }).passthrough().optional(),
 });
 
 export async function submitRun(env: Env, gateway: GatewayRow, conversation: ConversationRow, input: { input: string; requestId: string; voiceSessionId?: string; displayInput?: string }) {
@@ -30,10 +31,10 @@ export async function submitRun(env: Env, gateway: GatewayRow, conversation: Con
   }
   const id = crypto.randomUUID();
   try {
-    const inserted = await env.DB.prepare(`INSERT INTO runs (id, owner_id, conversation_id, request_id, input_hash, pending_input, voice_session_id, display_input, created_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? IS NOT NULL OR NOT EXISTS
+    const inserted = await env.DB.prepare(`INSERT INTO runs (id, owner_id, conversation_id, request_id, input_hash, pending_input, voice_session_id, display_input, approval_mode, created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? IS NOT NULL OR NOT EXISTS
       (SELECT 1 FROM voice_sessions WHERE conversation_id = ? AND status IN ('starting', 'active', 'closing'))`)
-      .bind(id, owner, conversation.id, input.requestId, hash, input.input, input.voiceSessionId ?? null, input.displayInput ?? null, new Date().toISOString(), input.voiceSessionId ?? null, conversation.id).run();
+      .bind(id, owner, conversation.id, input.requestId, hash, input.input, input.voiceSessionId ?? null, input.displayInput ?? null, gateway.approval_mode, new Date().toISOString(), input.voiceSessionId ?? null, conversation.id).run();
     if (!inserted.meta.changes) throw new AppError(409, 'VOICE_ALREADY_RUNNING', 'A voice call is using this conversation. Finish the call before sending a text message.');
   } catch (error) {
     const duplicate = await existing();
@@ -63,6 +64,10 @@ export async function syncRun(env: Env, gateway: GatewayRow, conversation: Conve
   if (terminalStatuses.includes(run.status)) return run;
   run = await admitRun(env, gateway, conversation, run);
   const result = statusSchema.parse(await hermesJson(env, gateway, `/v1/runs/${run.hermes_id}`));
+  if (result.status === 'waiting_for_approval' && result.approval && await handleApproval(env, gateway, run, result.approval)) {
+    result.status = 'running';
+    delete result.approval;
+  }
   await env.DB.prepare('UPDATE runs SET status = ?, output = ?, error = ? WHERE id = ? AND owner_id = ?')
     .bind(result.status, result.output ?? null, result.error ?? null, run.id, run.owner_id).run();
   return { ...run, status: result.status, output: result.output ?? null, error: result.error ?? null, approval: result.approval };

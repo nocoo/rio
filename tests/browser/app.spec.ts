@@ -3,8 +3,8 @@ import { defaultAgentPrompt, type VoiceSettings } from '../../shared/voice';
 import type { Message } from '../../shared/types';
 
 const gateways = [
-  { id: 'mongo', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt },
-  { id: 'cherry', name: 'Cherry', machine: 'MacBook Pro', profile: 'cherry', url: 'https://rio-tun-cherry.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt },
+  { id: 'mongo', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt, approvalMode: 'ask' },
+  { id: 'cherry', name: 'Cherry', machine: 'MacBook Pro', profile: 'cherry', url: 'https://rio-tun-cherry.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt, approvalMode: 'ask' },
 ];
 
 test('saves Azure settings, clears the key, and restores the saved configuration', async ({ page }) => {
@@ -87,6 +87,7 @@ test('responsive settings, profile routing, and streamed conversation', async ({
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your agents.', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Add agent', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Tool approvals', exact: true })).toContainText('Ask each time');
   await expect(page.getByLabel('Access client ID', { exact: true })).toHaveAttribute('required', '');
   await expect(page.getByLabel('Hermes API key', { exact: true })).toHaveAttribute('type', 'password');
   await page.getByLabel('Hermes API key', { exact: true }).fill('temporary-test-secret');
@@ -168,7 +169,7 @@ test('keeps successive messages and accepted directions visible while history ca
   await expect(page.locator('.message.user .message-label')).toHaveCount(0);
 });
 
-test('edits each agent voice and full prompt while deriving identity from its name', async ({ page }) => {
+test('saves each agent voice, prompt, and approval policy independently', async ({ page }) => {
   let agents = gateways.map(gateway => ({ ...gateway }));
   let saved = 0;
   const unexpected: string[] = [];
@@ -184,7 +185,7 @@ test('edits each agent voice and full prompt while deriving identity from its na
       expect(input.apiKey).toBe('');
       expect(input.accessClientSecret).toBe('');
       saved++;
-      agents = agents.map(gateway => gateway.id === 'cherry' ? { ...gateway, name: input.name, voice: input.voice, prompt: input.prompt } : gateway);
+      agents = agents.map(gateway => gateway.id === 'cherry' ? { ...gateway, name: input.name, voice: input.voice, prompt: input.prompt, approvalMode: input.approvalMode } : gateway);
       return route.fulfill({ json: { gateway: agents[1] } });
     }
     unexpected.push(path);
@@ -199,6 +200,9 @@ test('edits each agent voice and full prompt while deriving identity from its na
   await page.getByRole('button', { name: 'Voice', exact: true }).click();
   await page.getByRole('menuitem', { name: 'willow', exact: true }).click();
   await page.getByLabel('Prompt', { exact: true }).fill('Speak gently. Help me plan creative projects.');
+  await page.getByRole('button', { name: 'Tool approvals', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Always approve (YOLO)', exact: true }).click();
+  await expect(page.getByText(/including commands and file changes/)).toBeVisible();
   await page.getByRole('button', { name: 'Save agent', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Edit Cherry Studio', exact: true })).toBeVisible();
   await page.reload();
@@ -206,10 +210,12 @@ test('edits each agent voice and full prompt while deriving identity from its na
   await page.getByRole('button', { name: 'Edit Cherry Studio', exact: true }).click();
   await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue('Speak gently. Help me plan creative projects.');
   await expect(page.getByRole('button', { name: 'Voice', exact: true })).toContainText('willow');
+  await expect(page.getByRole('button', { name: 'Tool approvals', exact: true })).toContainText('Always approve (YOLO)');
   await page.getByRole('button', { name: 'Reset to default', exact: true }).click();
   await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue(defaultAgentPrompt);
   expect(agents[0].prompt).toBe(defaultAgentPrompt);
   expect(agents[0].voice).toBe('marin');
+  expect(agents[0].approvalMode).toBe('ask');
   expect(saved).toBe(1);
   expect(unexpected).toEqual([]);
 });
