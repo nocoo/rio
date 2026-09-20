@@ -11,3 +11,7 @@ Resolve local hostname shorthand against the machine's documented namespace befo
 ## 2026-09-20 — Menu beneath the settings overlay
 
 The new voice selector reused the gateway menu's stacking level inside the full-screen settings dialog. Its portaled menu rendered beneath the dialog overlay, preventing selection. Desktop and mobile browser tests caught the failure before publication. A dialog-menu layer token now places the selector above the settings dialog. Exercise nested portal controls with real pointer interaction, not only DOM visibility assertions.
+
+## 2026-09-20 — Handshake deadline terminated the live socket
+
+The first sideband implementation used `AbortSignal.timeout(10000)` on the WebSocket upgrade fetch. Workerd retained the signal after the upgrade and terminated the active socket at ten seconds. A longer integration test intended to verify abandoned-call cleanup exposed the premature disconnect. The handshake now uses an explicit controller whose timer is cleared as soon as the upgrade completes. The regression waits for the separate browser-disconnect deadline and verifies its exact close reason and final usage. No paid provider session was used to discover or test this issue.

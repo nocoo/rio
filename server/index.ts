@@ -2,15 +2,18 @@ import { Hono, type Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { authenticate, type User } from './auth';
-import { seal, unseal, fingerprint, gatewayCredentialsSchema } from './crypto';
+import { seal, unseal, gatewayCredentialsSchema } from './crypto';
 import { AppError } from './errors';
 import { hermes, hermesJson } from './hermes';
-import { conversationSelect, conversationView, gatewayView, runView, terminalStatuses, type ConversationRow, type GatewayRow, type RunRow } from './models';
-import { admitRun, syncRun } from './runs';
+import { conversationSelect, conversationView, gatewayView, runView, type ConversationRow, type GatewayRow, type RunRow } from './models';
+import { admitRun, submitRun, syncRun } from './runs';
+import { conversationMessages } from './conversation-messages';
 import { ownedConversation, ownedGateway, ownedRun } from './store';
 import { approvalSchema, assertOrigin, conversationSchema, gatewaySchema, parse, runSchema, steerSchema } from './validation';
-import type { Diagnostic, Message } from '../shared/types';
+import type { Diagnostic } from '../shared/types';
 import { voiceSettingsRoutes } from './voice-settings';
+import { voiceRequest, voiceRoutes } from './voice';
+export { VoiceSession } from './voice-session';
 
 export type AppEnv = { Bindings: Env; Variables: { user: User; requestId: string } };
 const app = new Hono<AppEnv>();
@@ -21,9 +24,9 @@ app.use('*', async (c, next) => {
   c.header('X-Request-Id', c.get('requestId'));
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'no-referrer');
-  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  c.header('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
   c.header('X-Frame-Options', 'DENY');
-  c.header('Content-Security-Policy', `default-src 'self'; script-src 'self'${c.env.LOCAL_DEV === 'true' ? " 'unsafe-inline'" : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'${c.env.LOCAL_DEV === 'true' ? ' ws: wss:' : ''}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`);
+  c.header('Content-Security-Policy', `default-src 'self'; script-src 'self'${c.env.LOCAL_DEV === 'true' ? " 'unsafe-inline'" : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; connect-src 'self'${c.env.LOCAL_DEV === 'true' ? ' ws: wss:' : ''}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`);
   if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'no-store');
 });
 
@@ -125,17 +128,7 @@ app.get('/api/conversations/:id', async c => {
   const owner = c.get('user').id;
   const conversation = await ownedConversation(c.env, owner, c.req.param('id'));
   const gateway = await ownedGateway(c.env, owner, conversation.gateway_id);
-  const data = await hermesJson(c.env, gateway, `/api/sessions/${encodeURIComponent(conversation.session_id)}/messages?limit=200&order=latest`);
-  const rows = z.array(z.object({ id: z.union([z.string(), z.number()]).optional(), role: z.string(), content: z.unknown() })).parse(data.data);
-  const messages: Message[] = [];
-  for (const [index, row] of rows.entries()) {
-    if (row.role !== 'user' && row.role !== 'assistant') continue;
-    const content = typeof row.content === 'string' ? row.content : Array.isArray(row.content) ? row.content.flatMap(part => {
-      const parsed = z.object({ type: z.literal('text'), text: z.string() }).safeParse(part);
-      return parsed.success ? [parsed.data.text] : [];
-    }).join('\n') : '';
-    if (content) messages.push({ id: String(row.id ?? `${conversation.id}:${index}`), role: row.role, content });
-  }
+  const messages = await conversationMessages(c.env, gateway, conversation);
   return c.json({ conversation: conversationView(conversation), messages });
 });
 
@@ -144,32 +137,8 @@ app.post('/api/conversations/:id/runs', async c => {
   const owner = c.get('user').id;
   const conversation = await ownedConversation(c.env, owner, c.req.param('id'));
   const gateway = await ownedGateway(c.env, owner, conversation.gateway_id);
-  const hash = await fingerprint(input.input);
-  let run = await c.env.DB.prepare('SELECT * FROM runs WHERE conversation_id = ? AND request_id = ? AND owner_id = ?').bind(conversation.id, input.requestId, owner).first<RunRow>();
-  if (run) {
-    if (run.input_hash !== hash) throw new AppError(409, 'IDEMPOTENCY_CONFLICT', 'This request ID belongs to a different message.');
-    run = await admitRun(c.env, gateway, conversation, run);
-    return c.json({ run: runView(run, true) });
-  }
-  if (conversation.active_run_id) {
-    const active = await syncRun(c.env, gateway, conversation, await ownedRun(c.env, owner, conversation.active_run_id));
-    if (!terminalStatuses.includes(active.status)) throw new AppError(409, 'TASK_ALREADY_RUNNING', 'This conversation has a task in progress. Send a direction or stop it first.');
-  }
-  const id = crypto.randomUUID();
-  try {
-    await c.env.DB.prepare('INSERT INTO runs (id, owner_id, conversation_id, request_id, input_hash, pending_input, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, owner, conversation.id, input.requestId, hash, input.input, new Date().toISOString()).run();
-  } catch (error) {
-    const duplicate = await c.env.DB.prepare('SELECT * FROM runs WHERE conversation_id = ? AND request_id = ? AND owner_id = ?').bind(conversation.id, input.requestId, owner).first<RunRow>();
-    if (duplicate) {
-      if (duplicate.input_hash !== hash) throw new AppError(409, 'IDEMPOTENCY_CONFLICT', 'This request ID belongs to a different message.');
-      return c.json({ run: runView(await admitRun(c.env, gateway, conversation, duplicate), true) });
-    }
-    if (String(error).includes('UNIQUE constraint')) throw new AppError(409, 'TASK_ALREADY_RUNNING', 'This conversation already has a task in progress.');
-    throw error;
-  }
-  run = await admitRun(c.env, gateway, conversation, await ownedRun(c.env, owner, id));
-  return c.json({ run: runView(run, false) }, 201);
+  const { run, replayed } = await submitRun(c.env, gateway, conversation, input);
+  return c.json({ run: runView(run, replayed) }, replayed ? 200 : 201);
 });
 
 app.get('/api/runs/:id', async c => {
@@ -184,6 +153,7 @@ app.get('/api/runs/:id', async c => {
 app.get('/api/runs/:id/events', async c => {
   const owner = c.get('user').id;
   let run = await ownedRun(c.env, owner, c.req.param('id'));
+  if (run.voice_session_id) throw new AppError(409, 'VOICE_OWNS_STREAM', 'The voice coordinator owns this task’s stream. Use its status and history to follow the task.');
   const conversation = await ownedConversation(c.env, owner, run.conversation_id);
   const gateway = await ownedGateway(c.env, owner, conversation.gateway_id);
   run = await admitRun(c.env, gateway, conversation, run);
@@ -203,6 +173,10 @@ app.post('/api/runs/:id/:action', async c => {
   const body = action === 'steer' ? parse(steerSchema, await c.req.json()) : action === 'approval' ? parse(approvalSchema, await c.req.json()) : {};
   const owner = c.get('user').id;
   const run = await ownedRun(c.env, owner, c.req.param('id'));
+  if (run.voice_session_id) {
+    const voice = await c.env.DB.prepare("SELECT id FROM voice_sessions WHERE id = ? AND owner_id = ? AND status IN ('starting', 'active', 'closing')").bind(run.voice_session_id, owner).first();
+    if (voice) return voiceRequest(c.env, owner, run.voice_session_id, action, body, run.id);
+  }
   const conversation = await ownedConversation(c.env, owner, run.conversation_id);
   const gateway = await ownedGateway(c.env, owner, conversation.gateway_id);
   const admitted = await admitRun(c.env, gateway, conversation, run);
@@ -224,6 +198,7 @@ app.post('/api/runs/:id/:action', async c => {
 });
 
 app.route('/api/voice/settings', voiceSettingsRoutes);
+app.route('/api/voice/sessions', voiceRoutes);
 
 app.all('/api/*', () => { throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.'); });
 app.get('*', c => c.env.ASSETS.fetch(c.req.raw));

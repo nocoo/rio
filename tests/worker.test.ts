@@ -2,7 +2,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
-import { Miniflare, Response as RuntimeResponse, convertV4MiniflareOptions, type V4FetchHandler } from 'miniflare';
+import { Miniflare, Response as RuntimeResponse, WebSocketPair as RuntimeWebSocketPair, convertV4MiniflareOptions, type V4FetchHandler } from 'miniflare';
 
 const origin = 'https://rio.example.com';
 const audience = 'rio-test-audience';
@@ -16,6 +16,9 @@ let worker: Miniflare;
 let alice: string;
 let bob: string;
 let sign: (claims?: JWTPayload) => Promise<string>;
+let providerSocket: InstanceType<typeof RuntimeWebSocketPair>[1];
+const voiceCreates: Record<string, any>[] = [];
+const voiceCommands: Record<string, any>[] = [];
 
 beforeAll(async () => {
   const keys = await generateKeyPair('RS256', { extractable: true });
@@ -28,6 +31,27 @@ beforeAll(async () => {
   const outbound: V4FetchHandler = async request => {
     const url = new URL(request.url);
     if (url.hostname === 'test-team.cloudflareaccess.com') return RuntimeResponse.json({ keys: [jwk] });
+    if (url.hostname === 'rio-voice.openai.azure.com') {
+      expect(request.headers.get('Authorization')).toBe('Bearer test-azure-private-key');
+      if (request.method === 'POST' && url.pathname === '/openai/v1/live/sessions') {
+        const body = await request.json() as Record<string, any>;
+        voiceCreates.push(body);
+        return RuntimeResponse.json({ session: { id: `sess_test_${voiceCreates.length}` }, transport: { type: 'webrtc', sdp: 'v=0\r\ns=fixture-answer\r\n' } });
+      }
+      if (url.pathname.endsWith('/attach')) {
+        const pair = new RuntimeWebSocketPair();
+        providerSocket = pair[1];
+        providerSocket.accept();
+        providerSocket.addEventListener('message', event => {
+          const command = JSON.parse(String(event.data));
+          voiceCommands.push(command);
+          if (command.type === 'session.close') providerSocket.send(JSON.stringify({ type: 'session.closed', reason: 'close_requested', usage: { seconds: 31 } }));
+          else if (command.type.endsWith('.append')) providerSocket.send(JSON.stringify({ type: command.type.replace(/append$/, 'appended'), client_event_id: command.event_id }));
+        });
+        return new RuntimeResponse(null, { status: 101, webSocket: pair[0] });
+      }
+      return new RuntimeResponse('Unmocked Azure request', { status: 500 });
+    }
     expect(['mongo.example.com', 'cherry.example.com']).toContain(url.hostname);
     expect(request.headers.get('Authorization')).toBe(`Bearer ${credentials.apiKey}`);
     expect(request.headers.get('CF-Access-Client-Id')).toBe(credentials.accessClientId);
@@ -61,6 +85,7 @@ beforeAll(async () => {
   worker = new Miniflare(convertV4MiniflareOptions({
     modules: true, scriptPath: resolve('dist/rio/index.js'), compatibilityDate: '2026-09-18', compatibilityFlags: ['nodejs_compat'],
     d1Databases: { DB: 'rio-isolated-test' },
+    durableObjects: { VOICE_SESSIONS: { className: 'VoiceSession', useSQLite: true } },
     bindings: { APP_ORIGIN: origin, ACCESS_TEAM: 'test-team', ACCESS_AUD: audience, APP_VERSION: 'test', VERSION: { id: 'test' }, ENCRYPTION_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64') },
     serviceBindings: { ASSETS: () => new RuntimeResponse('<html>Protected Rio</html>') },
     outboundService: outbound,
@@ -206,4 +231,88 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     expect((await data('/api/conversations')).conversations.find((item: { id: string }) => item.id === conversation.id).activeRunId).toBeNull();
     expect((await data(path, { input: 'Continue.', requestId: crypto.randomUUID() })).run.id).not.toBe(first.run.id);
   });
+
+  it('owns Azure delegation, uses the chosen Hermes profile once, and confirms cumulative final usage', async () => {
+    const gateway = (await data('/api/gateways')).gateways.find((item: { profile: string }) => item.profile === 'cherry');
+    const conversation = (await data('/api/conversations', { gatewayId: gateway.id })).conversation;
+    const input = { requestId: crypto.randomUUID(), conversationId: conversation.id, sdp: 'v=0\r\ns=fixture-offer\r\n' };
+    const [start, replay] = await Promise.all([data('/api/voice/sessions', input), data('/api/voice/sessions', input)]);
+    const path = `/api/voice/sessions/${input.requestId}`;
+    expect(start.session.status).toBe('active');
+    expect(replay.session.id).toBe(start.session.id);
+    expect(voiceCreates).toHaveLength(1);
+    expect(voiceCreates[0].session).toMatchObject({ model: 'gpt-live-1', delegation: { type: 'client' } });
+    expect(JSON.stringify(start)).not.toContain('test-azure-private-key');
+    expect(JSON.stringify(start)).not.toContain('sess_test_');
+    expect((await request('/api/voice/sessions', { body: { ...input, sdp: 'v=0\r\ns=changed-fixture\r\n' } })).status).toBe(409);
+    expect((await request('/api/voice/sessions', { body: { ...input, requestId: crypto.randomUUID() } })).status).toBe(409);
+    expect(voiceCreates).toHaveLength(1);
+    for (const action of ['status', 'heartbeat', 'close']) expect((await request(`${path}/${action}`, { token: bob, ...(action === 'status' ? {} : { body: {} }) })).status).toBe(404);
+    expect((await data('/api/voice/sessions/current')).session.id).toBe(input.requestId);
+    await data(`${path}/heartbeat`, { connected: true });
+    expect((await request(`/api/conversations/${conversation.id}/runs`, { body: { requestId: crypto.randomUUID(), input: 'Concurrent text task' } })).status).toBe(409);
+    const before = submitted.size;
+    const streamsBefore = streamCount;
+    const send = (event: Record<string, unknown>) => providerSocket.send(JSON.stringify(event));
+    const transcript = { type: 'session.input_transcript.delta', delta: 'Read the local nonce file.', start_ms: 100, end_ms: 500 };
+    send(transcript); send(transcript);
+    send({ type: 'session.output_transcript.delta', delta: 'I will check.', start_ms: 400, end_ms: 700 });
+    const delegation = { type: 'session.delegation.created', offset_ms: 800, delegation: { id: 'delegate_first', target: 'client' } };
+    send(delegation); send(delegation);
+    await expect.poll(() => submitted.size, { timeout: 8000 }).toBe(before + 1);
+    await expect.poll(() => streamCount, { timeout: 8000 }).toBe(streamsBefore + 1);
+    const call = calls.filter(call => call.path === '/v1/runs').at(-1)!;
+    expect(call.host).toBe('cherry.example.com');
+    expect(call.body!.input).toContain('Read the local nonce file.');
+    let session = (await data(`${path}/status`)).session;
+    expect(session.transcript.filter((item: { role: string }) => item.role === 'user')).toHaveLength(1);
+    const runId = session.run.id;
+    const hermesId = [...submitted.values()].at(-1)!;
+    expect((await request(`/api/runs/${runId}/events`)).status).toBe(409);
+    send({ ...delegation, delegation: { id: 'delegate_same_speech', target: 'client' } });
+    await expect.poll(() => voiceCommands.some(command => command.delegation_id === 'delegate_same_speech'), { timeout: 8000 }).toBe(true);
+    expect(submitted.size).toBe(before + 1);
+    expect(calls.filter(call => call.path === `/v1/runs/${hermesId}/steer`)).toHaveLength(0);
+    send({ type: 'session.input_transcript.delta', delta: 'Actually, use the other nonce file.', start_ms: 3000, end_ms: 3400 });
+    send({ type: 'session.delegation.created', offset_ms: 3500, delegation: { id: 'delegate_correction', target: 'client' } });
+    await expect.poll(() => calls.filter(call => call.path === `/v1/runs/${hermesId}/steer`).length, { timeout: 8000 }).toBe(1);
+    expect(submitted.size).toBe(before + 1);
+    states.set(hermesId, { status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: hermesId, request_id: 'voice-approval', command: 'read fixture' } });
+    await expect.poll(async () => (await data(`${path}/heartbeat`, { connected: true })).session.run.status, { timeout: 8000 }).toBe('waiting_for_approval');
+    expect((await request(`/api/runs/${runId}/approval`, { body: { requestId: 'outdated-approval', choice: 'once' } })).status).toBe(409);
+    await data(`/api/runs/${runId}/approval`, { requestId: 'voice-approval', choice: 'once' });
+    expect(calls.at(-1)!.body).toEqual({ request_id: 'voice-approval', choice: 'once' });
+    states.set(hermesId, { status: 'completed', output: 'Verified nonce: voice-fixture-42. 已经确认工具结果。'.repeat(30) });
+    await expect.poll(() => voiceCommands.filter(command => command.type === 'session.commentary.append' && command.delegation_id === 'delegate_correction').length, { timeout: 8000 }).toBeGreaterThan(0);
+    const results = voiceCommands.filter(command => command.type === 'session.commentary.append' && command.delegation_id === 'delegate_correction');
+    expect(results.map(command => command.content).join('')).toContain('Verified nonce: voice-fixture-42.');
+    for (const command of results) expect(new TextEncoder().encode(command.content).length).toBeLessThanOrEqual(480);
+    expect(voiceCommands.some(command => command.type === 'session.start')).toBe(false);
+    send({ type: 'session.usage.updated', usage: { seconds: 15 } });
+    send({ type: 'session.usage.updated', usage: { seconds: 30 } });
+    send({ type: 'session.usage.updated', usage: { seconds: 30 } });
+    await expect.poll(async () => (await data(`${path}/status`)).session.usageSeconds).toBe(30);
+    await data(`${path}/close`, {});
+    await expect.poll(async () => (await data(`${path}/status`)).session.status).toBe('closed');
+    session = (await data(`${path}/status`)).session;
+    expect(session.usageFinal).toBe(true);
+    expect(session.usageSeconds).toBe(31);
+    expect(voiceCreates).toHaveLength(1);
+    expect(submitted.size).toBe(before + 1);
+    expect((await data('/api/voice/sessions/current')).session).toBeNull();
+  }, 25_000);
+
+  it('closes a disconnected browser from a durable alarm without creating a replacement session', async () => {
+    const gateway = (await data('/api/gateways')).gateways[0];
+    const conversation = (await data('/api/conversations', { gatewayId: gateway.id })).conversation;
+    const input = { requestId: crypto.randomUUID(), conversationId: conversation.id, sdp: 'v=0\r\ns=orphan-fixture-offer\r\n' };
+    const count = voiceCreates.length;
+    await data('/api/voice/sessions', input);
+    const path = `/api/voice/sessions/${input.requestId}/status`;
+    await expect.poll(async () => (await data(path)).session.status, { timeout: 35_000, interval: 1000 }).toBe('closed');
+    const session = (await data(path)).session;
+    expect(session.reason).toBe('client_disconnected');
+    expect(session.usageFinal).toBe(true);
+    expect(voiceCreates).toHaveLength(count + 1);
+  }, 40_000);
 });

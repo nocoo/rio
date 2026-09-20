@@ -14,6 +14,7 @@ export interface RunRow {
   id: string; owner_id: string; conversation_id: string; request_id: string;
   input_hash: string; pending_input: string | null; hermes_id: string | null;
   status: RunStatus; events_claimed: number; output: string | null; error: string | null; created_at: string;
+  voice_session_id: string | null; display_input: string | null;
 }
 
 export const activeStatuses = ['queued', 'running', 'waiting_for_approval', 'stopping'];

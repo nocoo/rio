@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import type { RunEvent } from '../shared/types';
 import { AppError } from './errors';
+import { fingerprint } from './crypto';
 import { hermesJson } from './hermes';
 import { terminalStatuses, type ConversationRow, type GatewayRow, type RunRow } from './models';
+import { ownedRun } from './store';
 
 const admissionSchema = z.object({ run_id: z.string().regex(/^run_[a-f0-9]+$/), replayed: z.boolean().optional() });
 const statusSchema = z.object({
@@ -11,6 +13,36 @@ const statusSchema = z.object({
   error: z.string().optional(),
   approval: z.object({ event: z.string(), run_id: z.string(), request_id: z.string() }).passthrough().optional(),
 });
+
+export async function submitRun(env: Env, gateway: GatewayRow, conversation: ConversationRow, input: { input: string; requestId: string; voiceSessionId?: string; displayInput?: string }) {
+  const owner = conversation.owner_id;
+  const hash = await fingerprint(input.input);
+  const existing = () => env.DB.prepare('SELECT * FROM runs WHERE conversation_id = ? AND request_id = ? AND owner_id = ?').bind(conversation.id, input.requestId, owner).first<RunRow>();
+  const replay = async (run: RunRow) => {
+    if (run.input_hash !== hash || (run.voice_session_id ?? null) !== (input.voiceSessionId ?? null)) throw new AppError(409, 'IDEMPOTENCY_CONFLICT', 'This request ID belongs to a different message.');
+    return { run: await admitRun(env, gateway, conversation, run), replayed: true };
+  };
+  const prior = await existing();
+  if (prior) return replay(prior);
+  if (conversation.active_run_id) {
+    const active = await syncRun(env, gateway, conversation, await ownedRun(env, owner, conversation.active_run_id));
+    if (!terminalStatuses.includes(active.status)) throw new AppError(409, 'TASK_ALREADY_RUNNING', 'This conversation has a task in progress. Send a direction or stop it first.');
+  }
+  const id = crypto.randomUUID();
+  try {
+    const inserted = await env.DB.prepare(`INSERT INTO runs (id, owner_id, conversation_id, request_id, input_hash, pending_input, voice_session_id, display_input, created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? IS NOT NULL OR NOT EXISTS
+      (SELECT 1 FROM voice_sessions WHERE conversation_id = ? AND status IN ('starting', 'active', 'closing'))`)
+      .bind(id, owner, conversation.id, input.requestId, hash, input.input, input.voiceSessionId ?? null, input.displayInput ?? null, new Date().toISOString(), input.voiceSessionId ?? null, conversation.id).run();
+    if (!inserted.meta.changes) throw new AppError(409, 'VOICE_ALREADY_RUNNING', 'A voice call is using this conversation. Finish the call before sending a text message.');
+  } catch (error) {
+    const duplicate = await existing();
+    if (duplicate) return replay(duplicate);
+    if (String(error).includes('UNIQUE constraint')) throw new AppError(409, 'TASK_ALREADY_RUNNING', 'This conversation already has a task in progress.');
+    throw error;
+  }
+  return { run: await admitRun(env, gateway, conversation, await ownedRun(env, owner, id)), replayed: false };
+}
 
 export async function admitRun(env: Env, gateway: GatewayRow, conversation: ConversationRow, run: RunRow): Promise<RunRow> {
   if (run.hermes_id) return run;
