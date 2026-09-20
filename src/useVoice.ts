@@ -9,6 +9,7 @@ interface Media {
   channel: RTCDataChannel;
   audio: HTMLAudioElement;
   microphone: MediaStream | null;
+  wakeLock: WakeLockSentinel | null;
   meter: ReturnType<typeof setTimeout> | null;
   id: string | null;
   started: boolean;
@@ -68,6 +69,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
     m.microphone?.getTracks().forEach(track => track.stop());
     m.channel.close(); m.peer.close();
     m.audio.pause(); m.audio.srcObject = null;
+    void m.wakeLock?.release().catch(() => {});
     setLevels({ input: 0, output: 0 });
   }
 
@@ -84,8 +86,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
       if (finishedId.current !== value.id) { finishedId.current = value.id; latest.current.onEnded(value.conversationId); }
     } else if (value.status === 'closing') {
       phaseTo('closing');
-      media.current?.microphone?.getTracks().forEach(track => track.stop());
-      media.current?.audio.pause();
+      releaseMedia();
     }
   }
 
@@ -122,9 +123,8 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
     epoch.current++;
     const id = media.current?.id || current.current?.id;
     phaseTo('closing');
-    media.current?.microphone?.getTracks().forEach(track => track.stop());
-    media.current?.audio.pause();
-    if (!id) { releaseMedia(); phaseTo('ended'); return; }
+    releaseMedia();
+    if (!id) { phaseTo('ended'); return; }
     watch(id);
     try {
       const result = await api<{ session: VoiceSession }>(`/voice/sessions/${id}/close`, {}, 'POST', AbortSignal.timeout(10_000));
@@ -144,15 +144,25 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
       if (active.session) { applySession(active.session); watch(active.session.id); }
     }).catch(e => { if (!disposed) { setError(mediaError(e)); phaseTo('ended'); } });
     const leave = () => {
-      const id = media.current?.id;
-      if (id) navigator.sendBeacon(`/api/voice/sessions/${id}/close`, new Blob(['{}'], { type: 'application/json' }));
+      const m = media.current;
+      if (!m) return;
+      epoch.current++;
+      const id = m.id;
       releaseMedia();
+      phaseTo(id ? 'closing' : 'ended');
+      if (id) {
+        navigator.sendBeacon(`/api/voice/sessions/${id}/close`, new Blob(['{}'], { type: 'application/json' }));
+        if (!disposed) watch(id);
+      }
     };
+    const visibility = () => { if (document.hidden) leave(); };
     window.addEventListener('pagehide', leave);
+    document.addEventListener('visibilitychange', visibility);
     return () => {
       disposed = true; epoch.current++; pollingId.current = null;
       if (pollTimer.current) clearTimeout(pollTimer.current);
       window.removeEventListener('pagehide', leave);
+      document.removeEventListener('visibilitychange', visibility);
       leave();
     };
   }, []);
@@ -169,7 +179,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
   }
 
   async function start() {
-    if (starting.current || !settings || (current.current && voiceIsOpen(current.current.status))) return;
+    if (starting.current || document.hidden || !settings || (current.current && voiceIsOpen(current.current.status))) return;
     starting.current = true;
     const version = ++epoch.current;
     const valid = () => version === epoch.current;
@@ -182,7 +192,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
       const channel = peer.createDataChannel('oai-events');
       const audio = new Audio();
       audio.autoplay = true; audio.setAttribute('playsinline', '');
-      m = { peer, channel, audio, microphone: null, meter: null, id: null, started: false };
+      m = { peer, channel, audio, microphone: null, wakeLock: null, meter: null, id: null, started: false };
       media.current = m;
       const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (!valid()) { microphone.getTracks().forEach(track => track.stop()); return; }
@@ -201,9 +211,13 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
         }
       };
       const activate = () => {
-        if (media.current !== resource || !valid() || currentPhase.current !== 'starting' || current.current?.status !== 'active' || !resource.started || channel.readyState !== 'open') return;
+        if (media.current !== resource || !valid() || document.hidden || currentPhase.current !== 'starting' || current.current?.status !== 'active' || !resource.started || channel.readyState !== 'open') return;
         microphone.getAudioTracks().forEach(track => { track.enabled = true; });
         phaseTo('connected');
+        void navigator.wakeLock?.request('screen').then(lock => {
+          if (media.current !== resource || currentPhase.current !== 'connected') { void lock.release().catch(() => {}); return; }
+          resource.wakeLock = lock;
+        }).catch(() => {});
       };
       channel.onopen = activate;
       channel.onmessage = message => {
@@ -227,7 +241,11 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
       if (!sdp) throw new Error('The browser could not prepare an audio connection.');
       m.id = crypto.randomUUID();
       const result = await api<{ session: VoiceSession; sdp: string | null }>('/voice/sessions', { requestId: m.id, conversationId: conversation.id, sdp }, 'POST', AbortSignal.timeout(45_000));
-      if (!valid()) { await api(`/voice/sessions/${m.id}/close`, {}, 'POST', AbortSignal.timeout(10_000)); return; }
+      if (!valid()) {
+        const closed = await api<{ session: VoiceSession }>(`/voice/sessions/${m.id}/close`, {}, 'POST', AbortSignal.timeout(10_000));
+        if (pollingId.current === m.id) applySession(closed.session);
+        return;
+      }
       applySession(result.session);
       if (result.session.status !== 'active' || !result.sdp) throw new Error(result.session.error || 'This voice connection has already ended. Start a new call when you are ready.');
       watch(m.id);

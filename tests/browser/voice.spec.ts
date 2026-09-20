@@ -5,7 +5,8 @@ import { defaultAgentPrompt, type VoiceSession, type VoiceSettings } from '../..
 const gateway: Gateway = { id: 'f593b643-4a6b-4dd7-a1b8-1d8b98b90b1a', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt, approvalMode: 'ask' };
 const configuration: VoiceSettings = { endpoint: 'https://fixture.openai.azure.com', deployment: 'gpt-live-1', hasKey: true, updatedAt: new Date().toISOString() };
 
-test('carries WebRTC audio without Web Audio, shows captions, and releases the microphone on hangup', async ({ page }, testInfo) => {
+test('carries native audio, locks the screen, and releases media when ending or backgrounding', async ({ page }, testInfo) => {
+  test.setTimeout(45_000);
   let conversation: Conversation | null = null;
   let session: VoiceSession | null = null;
   let starts = 0;
@@ -18,6 +19,19 @@ test('carries WebRTC audio without Web Audio, shows captions, and releases the m
   const unexpected: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
+    const wake = { requested: 0, released: 0, deny: false };
+    (window as any).__rioWake = wake;
+    Object.defineProperty(navigator, 'wakeLock', { value: { request: async (type: string) => {
+      if (type !== 'screen') throw new Error('Unexpected wake lock type');
+      wake.requested++;
+      if (wake.deny) throw new DOMException('Wake lock denied by fixture', 'NotAllowedError');
+      return { release: async () => { wake.released++; } };
+    } } });
+    (window as any).Audio = new Proxy(Audio, { construct(target, args) {
+      const audio = Reflect.construct(target, args);
+      (window as any).__rioPlayback = audio;
+      return audio;
+    } });
     (window as any).__rioFixtureAudioContext = window.AudioContext;
     (window as any).AudioContext = class { constructor() { throw new Error('Voice playback must not depend on Web Audio.'); } };
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -108,6 +122,7 @@ test('carries WebRTC audio without Web Audio, shows captions, and releases the m
   await expect(page.getByRole('button', { name: 'Mute microphone', exact: true })).toBeVisible({ timeout: 15_000 });
   expect(await page.evaluate(() => (window as any).__rioFixturePeer.microphoneHeldUntilStart)).toBe(true);
   expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => track.enabled))).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as any).__rioWake.requested)).toBe(1);
   await expect(page.getByText('Could you read the note on my Mac?', { exact: true })).toBeVisible();
   await expect(page.getByText('Of course. Let me check.', { exact: true })).toBeVisible();
   await expect(page.getByText('Speaking', { exact: true })).toBeVisible();
@@ -168,6 +183,7 @@ test('carries WebRTC audio without Web Audio, shows captions, and releases the m
   await page.getByRole('button', { name: 'End call', exact: true }).click();
   await expect(page.getByText('0:12 · Voice usage confirmed', { exact: true })).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => track.readyState === 'ended'))).toBe(true);
+  expect(await page.evaluate(() => (window as any).__rioWake.released)).toBe(1);
   const commands = await page.evaluate(() => (window as any).__rioFixturePeer.commands.map((command: { type: string }) => command.type));
   expect(commands).toContain('session.input_audio.mute');
   expect(commands).toContain('session.input_audio.unmute');
@@ -180,11 +196,34 @@ test('carries WebRTC audio without Web Audio, shows captions, and releases the m
   await page.getByRole('button', { name: 'Close text conversation', exact: true }).click();
   await page.getByRole('button', { name: 'Talk again', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Mute microphone', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__rioWake.requested)).toBe(2);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => track.readyState === 'ended'))).toBe(true);
+  expect(await page.evaluate(() => (window as any).__rioPlayback.paused && (window as any).__rioPlayback.srcObject === null)).toBe(true);
+  expect(await page.evaluate(() => (window as any).__rioWake.released)).toBe(2);
+  await expect.poll(() => closeRequests).toBe(2);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.getByRole('button', { name: 'Talk again', exact: true })).toBeVisible();
+  expect(starts).toBe(2);
+  await page.evaluate(() => {
+    (window as any).__rioFixturePeer.peer.close(); void (window as any).__rioFixturePeer.context.close();
+    (window as any).__rioWake.deny = true;
+  });
+  await page.getByRole('button', { name: 'Talk again', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Mute microphone', exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__rioWake.requested)).toBe(3);
   await page.reload();
   const beacon = await page.evaluate(() => JSON.parse(sessionStorage.getItem('rio-fixture-beacon') || 'null'));
   expect(beacon).toEqual({ url: `/api/voice/sessions/${session!.id}/close`, accepted: true });
   expect(await page.evaluate(() => (window as any).__rioCapturedTracks)).toBeUndefined();
-  expect(starts).toBe(2);
+  expect(starts).toBe(3);
   expect(errors).toEqual([]);
 });
 
