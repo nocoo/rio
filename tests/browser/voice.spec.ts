@@ -5,7 +5,7 @@ import { defaultAgentPrompt, type VoiceSession, type VoiceSettings } from '../..
 const gateway: Gateway = { id: 'f593b643-4a6b-4dd7-a1b8-1d8b98b90b1a', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt };
 const configuration: VoiceSettings = { endpoint: 'https://fixture.openai.azure.com', deployment: 'gpt-live-1', hasKey: true, updatedAt: new Date().toISOString() };
 
-test('carries browser audio over WebRTC, shows captions, and releases the microphone on hangup', async ({ page }, testInfo) => {
+test('carries WebRTC audio without Web Audio, shows captions, and releases the microphone on hangup', async ({ page }, testInfo) => {
   let conversation: Conversation | null = null;
   let session: VoiceSession | null = null;
   let starts = 0;
@@ -15,6 +15,8 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
   const unexpected: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
+    (window as any).__rioFixtureAudioContext = window.AudioContext;
+    (window as any).AudioContext = class { constructor() { throw new Error('Voice playback must not depend on Web Audio.'); } };
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     navigator.mediaDevices.getUserMedia = async constraints => {
       const stream = await original(constraints);
@@ -48,7 +50,7 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
       session = { id: input.requestId, conversationId: conversation!.id, gatewayId: gateway.id, agentName: gateway.name, voice: gateway.voice, status: 'active', startedAt: Date.now(), endsAt: Date.now() + 600_000, reason: null, usageSeconds: null, usageFinal: false, transcript: [], run: null, activity: '', error: null };
       const sdp = await page.evaluate(async offer => {
         const peer = new RTCPeerConnection();
-        const context = new AudioContext();
+        const context = new (window as any).__rioFixtureAudioContext();
         await context.resume();
         const output = context.createMediaStreamDestination();
         const tone = context.createOscillator();

@@ -8,11 +8,8 @@ interface Media {
   peer: RTCPeerConnection;
   channel: RTCDataChannel;
   audio: HTMLAudioElement;
-  context: AudioContext;
   microphone: MediaStream | null;
-  input: AnalyserNode | null;
-  output: AnalyserNode | null;
-  meter: ReturnType<typeof setInterval> | null;
+  meter: ReturnType<typeof setTimeout> | null;
   id: string | null;
   started: boolean;
 }
@@ -65,12 +62,10 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
     const m = media.current;
     media.current = null;
     if (!m) return;
-    if (m.meter) clearInterval(m.meter);
+    if (m.meter) clearTimeout(m.meter);
     m.microphone?.getTracks().forEach(track => track.stop());
     m.channel.close(); m.peer.close();
     m.audio.pause(); m.audio.srcObject = null;
-    m.input?.disconnect(); m.output?.disconnect();
-    void m.context.close().catch(() => {});
     setLevels({ input: 0, output: 0 });
   }
 
@@ -181,24 +176,17 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
       const channel = peer.createDataChannel('oai-events');
       const audio = new Audio();
       audio.autoplay = true; audio.setAttribute('playsinline', '');
-      const context = new AudioContext();
-      m = { peer, channel, audio, context, microphone: null, input: null, output: null, meter: null, id: null, started: false };
+      m = { peer, channel, audio, microphone: null, meter: null, id: null, started: false };
       media.current = m;
-      await context.resume();
-      if (!valid()) return;
       const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (!valid()) { microphone.getTracks().forEach(track => track.stop()); return; }
       m.microphone = microphone;
       for (const track of microphone.getAudioTracks()) { track.enabled = false; peer.addTransceiver(track, { direction: 'sendrecv', streams: [microphone] }); }
-      m.input = context.createAnalyser(); m.input.fftSize = 256;
-      context.createMediaStreamSource(microphone).connect(m.input);
       const resource = m;
       peer.ontrack = event => {
         if (media.current !== resource) return;
         const stream = event.streams[0] || new MediaStream([event.track]);
         audio.srcObject = stream;
-        resource.output = context.createAnalyser(); resource.output.fftSize = 256;
-        context.createMediaStreamSource(stream).connect(resource.output);
         void audio.play().catch(() => { if (media.current === resource) setPlaybackBlocked(true); });
       };
       peer.onconnectionstatechange = () => {
@@ -210,7 +198,6 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
         if (media.current !== resource || !valid() || currentPhase.current !== 'starting' || current.current?.status !== 'active' || !resource.started || channel.readyState !== 'open') return;
         microphone.getAudioTracks().forEach(track => { track.enabled = true; });
         phaseTo('connected');
-        void context.resume().catch(() => {});
       };
       channel.onopen = activate;
       channel.onmessage = message => {
@@ -239,16 +226,24 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
       if (result.session.status !== 'active' || !result.sdp) throw new Error(result.session.error || 'This voice connection has already ended. Start a new call when you are ready.');
       watch(m.id);
       await peer.setRemoteDescription({ type: 'answer', sdp: result.sdp });
-      const buffer = new Uint8Array(256);
-      const level = (analyser: AnalyserNode | null) => {
-        if (!analyser) return 0;
-        analyser.getByteTimeDomainData(buffer);
-        return Math.min(1, Math.sqrt(buffer.reduce((sum, value) => sum + ((value - 128) / 128) ** 2, 0) / buffer.length) * 5);
-      };
-      m.meter = setInterval(() => {
-        setLevels({ input: level(resource.input), output: level(resource.output) });
+      async function measure() {
+        if (media.current !== resource) return;
+        let input = 0, output = 0;
+        try {
+          const stats = await peer.getStats();
+          stats.forEach(stat => {
+            if (stat.kind !== 'audio' || !Number.isFinite(stat.audioLevel)) return;
+            const level = Math.max(0, Math.min(1, stat.audioLevel * 5));
+            if (stat.type === 'media-source') input = level;
+            if (stat.type === 'inbound-rtp') output = level;
+          });
+        } catch {}
+        if (media.current !== resource) return;
+        setLevels(previous => previous.input === input && previous.output === output ? previous : { input, output });
         setElapsed(Math.max(0, Math.floor((Date.now() - result.session.startedAt) / 1000)));
-      }, 100);
+        resource.meter = setTimeout(() => void measure(), 100);
+      }
+      void measure();
     } catch (e) {
       if (valid()) {
         setError(mediaError(e));
@@ -283,7 +278,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
   async function enablePlayback() {
     const m = media.current;
     if (!m) return;
-    try { await m.context.resume(); await m.audio.play(); setPlaybackBlocked(false); }
+    try { await m.audio.play(); setPlaybackBlocked(false); }
     catch { setError('Your browser could not play the audio. Check its sound permissions.'); }
   }
 
