@@ -18,7 +18,7 @@ Rio connects browser voice and text conversations to existing local Hermes Gatew
 - Runtime: Bun, React, Vite, TypeScript, Cloudflare Workers, and D1.
 - Dev port: `7054`; browser tests: `17054`; reserved BDD port: `27054`; inspector: `37054`.
 - Local domain: `https://rio.dev.hexly.ai`, through existing Caddy HTTPS.
-- Production: `https://rio.hexly.ai`, protected by Access team `nocoo`.
+- Public website: `https://rio.hexly.ai/`. Private application: `/app`, protected by Access team `nocoo`.
 - Start: `bun run dev`.
 - Typecheck and runtime tests: `bun run check`.
 - Browser tests: `bun run test:browser`.
@@ -30,6 +30,8 @@ Rio connects browser voice and text conversations to existing local Hermes Gatew
 - Keep one immutable gateway route per conversation. Default and cherry have independent API keys and Access service credentials.
 - Approved Tunnel hosts: `rio-tun-mongo.hexly.ai` and `rio-tun-cherry.hexly.ai`; loopback ports `8642` and `8643` respectively.
 - Authenticate human Access JWTs cryptographically and scope every stored resource to their subject.
+- Keep `/`, images, fonts, and frontend assets public. Authenticate `/app`, `/app/*`, `/api`, and `/api/*`, except GET `/api/live`. Public pages must not mount private view models, fetch private data, or request a microphone.
+- Keep `rio-auth` and its audience when changing Access paths. The app and API share a domain-scoped authorization cookie. See `docs/access.md`.
 - Keep credentials encrypted in D1 with a Worker Secret; never return them through the API.
 - Keep `LOCAL_DEV` in ignored local variables only. Keep `workers.dev` and preview URLs disabled.
 - Hermes run streams have one consumer. Claim once; recover via status and history polling.

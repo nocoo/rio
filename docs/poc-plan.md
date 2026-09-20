@@ -9,14 +9,14 @@ Production runs v0.1.0 with Azure Foundry voice, per-agent settings, and seconda
 | Resource | Value |
 | --- | --- |
 | Public source repository | `https://github.com/nocoo/rio` |
-| Application / Access team | `https://rio.hexly.ai` / `nocoo` |
+| Application / Access team | `https://rio.hexly.ai/app` / `nocoo` |
 | Human Access audience | `163761e9258c70919bb5f4044e5408152f7985e7eb08e2d39e6905bd9a0c8b29` |
 | Worker | `rio` |
 | D1 | `rio`, ID `065e4bc6-f491-4c1d-aac0-faba31ef70b6` |
 | Named Tunnel | `rio-mbp`, ID `a41af912-2015-4072-bbff-a05ec02037b7` |
 | Mongo / default | `rio-tun-mongo.hexly.ai` → `http://127.0.0.1:8642` |
 | Cherry / cherry | `rio-tun-cherry.hexly.ai` → `http://127.0.0.1:8643` |
-| Local application | `https://rio.dev.hexly.ai` → `http://127.0.0.1:7054` |
+| Local application | `https://rio.dev.hexly.ai/app` → `http://127.0.0.1:7054/app` |
 | Liveness monitor | Uptime Kuma `rio`, ID 95, group `Host: Cloudflare Worker` |
 
 These are resource identifiers, not credentials. Per-profile keys, Access service-token secrets, the connector token, and the Worker encryption key are stored privately. The service tokens created for this deployment expire on 2027-09-20.
@@ -82,7 +82,7 @@ Use a named Tunnel for SSE. Quick Tunnel is not the supported transport. Keep ga
 ## Configure and deploy the Worker
 
 1. Provision the D1 database and set its binding in `wrangler.jsonc`. Apply all numbered D1 migrations, including `0005_tool_approvals.sql`, and retain the `VOICE_SESSIONS` SQLite Durable Object binding/migration declared in `wrangler.jsonc`. Migration 0005 adds per-gateway and per-run approval modes with `ask` defaults and exact-request approval receipts.
-2. Protect `rio.hexly.ai` with the human Access application. The Worker independently verifies issuer, audience, signature, expiry, and human identity. Keep alternate `workers.dev` and preview URLs disabled.
+2. Protect `/app`, `/app/*`, `/api`, and `/api/*` on `rio.hexly.ai` with the existing `rio-auth` human Access application, keeping the more specific `/api/live` bypass. Leave the homepage and static assets public. Follow the [Access path guide](access.md), retain the audience, and keep Cookie Path Attribute disabled. The Worker independently verifies issuer, audience, signature, expiry, and human identity. Keep alternate `workers.dev` and preview URLs disabled.
 3. Create a random 32-byte, base64-encoded encryption key and set it as the `ENCRYPTION_KEY` Worker Secret using Wrangler's secure prompt or file input. Keep a private recovery copy. Do not put it in `vars` or overwrite it after credentials have been saved without re-encrypting the records.
 4. Run the checks and deploy:
 
@@ -100,7 +100,7 @@ Use a named Tunnel for SSE. Quick Tunnel is not the supported transport. Keep ga
    ```
 
 5. Confirm deployment output contains no `LOCAL_DEV` variable. Static assets must still run through the Worker first.
-6. Sign in to Rio, open **Settings → Your gateways**, and add each connection. Enter its display name, machine, profile, HTTPS origin, Access client ID/secret, and Hermes API key. Saving and testing are distinct actions.
+6. Open `/app`, sign in to Rio, and use **Settings → Your agents** to add each connection. Enter its display name, machine, profile, HTTPS origin, Access client ID/secret, and Hermes API key. Saving and testing are distinct actions.
 7. Use **Test connection** for each profile, then select that agent from the conversation page. Diagnostics are readiness checks and do not call a language model.
 
 Credential fields are write-only. Leave them empty when editing to retain saved credentials. Once a gateway has conversations, add another connection to target a different machine or profile.
@@ -111,11 +111,11 @@ The nmem allocation is: dev 7054, Playwright 17054, reserved BDD 27054, inspecto
 
 Create `.dev.vars` from `.dev.vars.example`, supply a separate local encryption key, set file mode `0600`, apply local migrations, and run `bun run dev`. `LOCAL_DEV` belongs only in this ignored file. Local D1 uses the `local-developer` owner and is independent of production. Both real gateway bindings are configured in the current local database.
 
-Configure **Settings → Voice connection** to save the Azure endpoint, deployment, and API key. Configure voice, prompt, and tool approval mode separately under **Settings → Your agents**. These settings are separate from production. The native Durable Object coordinator needs no additional local bridge, Hermes process, or listening port.
+Open `/app` and configure **Settings → Voice connection** to save the Azure endpoint, deployment, and API key. Configure voice, prompt, and tool approval mode separately under **Settings → Your agents**. These settings are separate from production. The native Durable Object coordinator needs no additional local bridge, Hermes process, or listening port.
 
 ## Monitoring and diagnosis
 
-`GET https://rio.hexly.ai/api/live` returns status, service, version, and deployment revision. The existing Access liveness bypass covers this path. Other routes remain protected.
+`GET https://rio.hexly.ai/api/live` returns status, service, version, and deployment revision. The existing Access liveness bypass covers this path. Other API routes and `/app` remain protected; the product homepage and static assets are public.
 
 Uptime Kuma checks this URL every 60 seconds for the exact keyword `"status":"ok"`, accepts only 200–299 responses, verifies TLS, and follows no redirects. The monitor has no notification destinations. It verifies Worker liveness, not whether the Mac, Tunnel, Hermes, or model provider is ready.
 

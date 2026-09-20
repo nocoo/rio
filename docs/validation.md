@@ -4,12 +4,13 @@ Validated on **2026-09-20**. This record separates real network/model execution 
 
 ## Deployed system
 
-- Application: `https://rio.hexly.ai`, Cloudflare Access team `nocoo`.
+- Public website: `https://rio.hexly.ai/`; private application: `/app`, Cloudflare Access team `nocoo`.
 - Real task tests: Worker version `845580fc-41dd-46cc-8d35-678786143cfa`.
 - Initial text deployment: `3728e992-02e9-41de-bd3c-43d1e898ad49`.
-- Current release: **v0.1.0**, Worker `16494904-48d5-42c3-b6bf-9e490bfde7af`, source `8f445c0`.
+- Current release: **v0.1.0**, Worker `bcb5dfc2-2bd3-4011-8e45-da660246c881`, source `f493e76`.
+- Previous voice/lifecycle release: Worker `16494904-48d5-42c3-b6bf-9e490bfde7af`, source `8f445c0`.
 - Production and local D1 both have migrations 0001–0005. The latest migration preserves `ask` as the existing gateway and run default.
-- Local application: `https://rio.dev.hexly.ai`, port 7054, also bound to both real gateways.
+- Local application: `https://rio.dev.hexly.ai/app`, port 7054, also bound to both real gateways.
 - Runtime: Hermes 0.21.1, commit `b7ac3ba1cdf89f94dfe86de27e01358b194f4053`.
 - Listener snapshot: default PID 87840 on `127.0.0.1:8642`; cherry PID 94716 on `127.0.0.1:8643`. These are the existing gateway processes, with their original supervisors retained.
 - Tunnel: `rio-mbp`, with `rio-tun-mongo.hexly.ai` and `rio-tun-cherry.hexly.ai`. Both public TLS connections validate normally. Advanced Certificate Manager was not enabled.
@@ -62,7 +63,7 @@ For **each** gateway, all five checks passed:
 4. Other profile's Access credentials: 403.
 5. Correct Access credentials and other profile's Hermes key: 401.
 
-The production human `/api/me` returned 200 after login. Without authentication, `/` and `/api/me` returned a 302 to Access, while `/api/live` returned 200 and the expected status. Production deployment variables do not include `LOCAL_DEV`.
+During the original text acceptance, the production human `/api/me` returned 200 after login. Without authentication, `/` and `/api/me` returned a 302 to Access, while `/api/live` returned 200 and the expected status. The later public/private split is recorded below. Production deployment variables do not include `LOCAL_DEV`.
 
 The local application also passed gateway diagnostics through both public Tunnel routes. Its normal HTTPS hostname resolves and works without a hosts-file override.
 
@@ -84,7 +85,7 @@ Production includes the parrot/rainforest voice interface, remembered agent sele
 
 Real local Azure → Hermes → spoken-result tests passed for both Mongo/default and Cherry. Each read a fresh file nonce through its own Tunnel and returned it through Azure’s output transcript. Closure was confirmed at 31.4 seconds and 31 seconds respectively. [Voice evidence](local-voice.md) records IDs, generated microphone sources, and device limits. The owner subsequently reported normal desktop behavior and confirmed that the native-playback change resolved production Safari crackling.
 
-The latest release adds per-agent Ask each time / Always approve settings, exact-request deduplication, disabled/spinning permission controls, a screen wake lock during calls, and immediate local media shutdown when backgrounded. Returning to the page requires an explicit new call. These changes were validated with fixtures, without another paid acceptance call.
+The voice/lifecycle follow-up added per-agent Ask each time / Always approve settings, exact-request deduplication, disabled/spinning permission controls, a screen wake lock during calls, and immediate local media shutdown when backgrounded. Returning to the page requires an explicit new call. These changes were validated with fixtures, without another paid acceptance call.
 
 | Check | Result |
 | --- | --- |
@@ -101,6 +102,27 @@ The latest release adds per-agent Ask each time / Always approve settings, exact
 | Saved configuration | Both production agents retain `ask`; Azure settings retain a key without returning it. No production `LOCAL_DEV` binding. |
 
 The installed Hermes 0.21.1 approval handler was also inspected: it accepts an exact request ID and returns that ID with a resolved count. Auto mode sends `once` per requested action without changing Hermes global configuration or installing another runtime.
+
+## Public homepage and scoped Access
+
+The public introduction and private `/app` were deployed as Worker `bcb5dfc2-2bd3-4011-8e45-da660246c881` from `f493e76`. The owner updated `rio-auth` to protect exactly `rio.hexly.ai/app`, `rio.hexly.ai/app/*`, `rio.hexly.ai/api`, and `rio.hexly.ai/api/*`. Read-only inspection confirmed the original audience, disabled Cookie Path Attribute, and the existing public liveness exception. No gateway Access application or Tunnel route changed.
+
+| Check | Result and scope |
+| --- | --- |
+| `bun run check` | Passed: typecheck, production build, and 13 runtime/context tests, 45.53 seconds. |
+| `bun run test:browser` | Passed: 26 desktop/mobile cases, 37.9 seconds, including existing native voice, approvals, background handling, and text behavior. |
+| Public/private boundary | Anonymous homepage/assets succeed; private app/API paths reject missing or forged JWTs; alternate hosts reject requests. Private document rewriting occurs after authentication. |
+| Public browser behavior | No business API requests or microphone capture; public CTAs enter `/app`; reduced motion disables decorative animation. |
+| Responsive review | Desktop 1440×900 and mobile 390×844 captures reviewed. Additional 320, 375, 768, and 1024 pixel widths report no horizontal overflow. |
+| Pre-deployment | Authenticated current-call query returned no open call immediately before deployment. |
+| Anonymous production HTTP | `/`, images, code, styles, robots, and sitemap return 200. `/app`, `/app/`, `/app/settings`, `/api`, `/api/me`, `/api/gateways`, and `/api/voice/settings` redirect to Access. Unknown public paths return 404. |
+| Authenticated production HTTP | `/app`, `/api/me`, `/api/gateways`, and `/api/voice/settings` return 200. Both saved agents and the write-only Azure key remain present. |
+| Production browser | Desktop and mobile Chrome layouts load the anonymous homepage without API requests, enter the existing Access/Google login flow, and load both agents and saved voice settings with an authenticated cookie. No script errors or horizontal overflow; no configuration writes or paid calls. |
+| Published assets | Production HTML, both JavaScript bundles, CSS, images, robots, and sitemap match the local build byte-for-byte. |
+| Liveness and bindings | Public `/api/live` returns version 0.1.0 and the expected revision; deployment output contains no `LOCAL_DEV`. |
+| GitHub CI | `gh run list --limit 5` returned no workflow runs after publication. Worker publication was verified directly. |
+
+The two original GPT-generated PNGs, prompts, optimized-image measurements, screenshots, and sanitized HTTP checks are retained under ignored `artifacts/landing-2026-09-20/`. Automated and production route checks did not start a voice session or submit a Hermes task.
 
 ## Monitoring
 

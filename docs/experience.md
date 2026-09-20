@@ -1,12 +1,20 @@
 # Rio experience
 
-Rio opens directly into a voice conversation space. The parrot is the product identity; the selected Hermes agent supplies the speaking identity. Text is a secondary surface.
+Rio's public homepage introduces the product. Signing in opens the private voice conversation space at `/app`, with settings and text available there. The parrot is the product identity; the selected Hermes agent supplies the speaking identity. Text is a secondary surface.
+
+## Public introduction
+
+The public homepage uses an original rainforest river photograph for the opening scene and an original water-light study for an illustrative conversation preview. Both were generated with Workflow's `agi-image-generation` skill using `gpt-image-2.5-sunburst`. Native PNGs and generation prompts are retained in ignored `artifacts/landing-2026-09-20/`; optimized WebP derivatives and a social preview are served from `public/images/`. The official parrot is unchanged.
+
+The hero uses a dedicated portrait crop on phones. Product benefits, a three-step setup introduction, and privacy information remain readable without signing in. The preview is labeled as an illustration and plays no audio. Public visits make no business API requests, request no microphone, and start no billed sessions. All conversation entry links navigate to `/app` through Access; the private app's brand links back to the introduction.
+
+The desktop hero image is approximately 194 KiB, the mobile crop 130 KiB, and the water study 191 KiB. The opening image has high fetch priority; lower-page artwork loads lazily. Motion honors reduced-motion preferences. Public metadata includes a canonical URL, social image, robots exclusions for private paths, and a sitemap containing only the homepage.
 
 ## Visual direction
 
 Rainforest tones, flowing water, and soft light establish the setting. Instrument Serif carries expressive headings; DM Sans carries controls and conversation text. Fonts and artwork are served locally. Shared CSS tokens define the palette, surfaces, radii, and layers.
 
-The home screen keeps the agent selector, a clear invitation to talk, and compact access to settings and text history. Captions rise from the bottom like lyrics. Native WebRTC statistics supply separate input and output levels for the river animation. Reduced-motion preferences suppress decorative motion.
+The private home screen keeps the agent selector, a clear invitation to talk, and compact access to settings and text history. Captions rise from the bottom like lyrics. Native WebRTC statistics supply separate input and output levels for the river animation. Reduced-motion preferences suppress decorative motion.
 
 ## Voice and identity
 

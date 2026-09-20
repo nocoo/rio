@@ -5,10 +5,11 @@
 
 Rio connects voice conversations on your phone or computer to your own Hermes agents. Choose an agent, start talking, and use its existing models, tools, and memory. Text conversations remain one tap away.
 
-**v0.1.0** is deployed at **https://rio.hexly.ai**, protected by Cloudflare Access. Azure Foundry GPT-Live 1 handles speech; the selected Hermes Gateway handles delegated analysis and tools through a named Tunnel. Both Mongo/default and Cherry passed real local voice-to-file-reading checks, and both passed production text checks. The owner confirmed normal production Safari audio after the native-playback fix.
+**v0.1.0** is deployed at **https://rio.hexly.ai**, with a public product homepage and a private application at **[/app](https://rio.hexly.ai/app)**. Cloudflare Access protects conversations, settings, and business APIs. Azure Foundry GPT-Live 1 handles speech; the selected Hermes Gateway handles delegated analysis and tools through a named Tunnel. Both Mongo/default and Cherry passed real local voice-to-file-reading checks, and both passed production text checks. The owner confirmed normal production Safari audio after the native-playback fix.
 
 ## What works
 
+- Public rainforest product introduction, generated artwork, and a separate sign-in entrance to the private app.
 - Independent gateway connections for each machine and Hermes profile.
 - Per-agent name, voice, editable prompt, and tool approval policy: ask each time or Always approve (YOLO).
 - Streaming replies, optional tool activity, conversation history, steering, stopping, and exact-request approval controls.
@@ -23,7 +24,8 @@ The interface uses Rio’s parrot identity, rainforest tones, flowing water moti
 
 ```mermaid
 flowchart LR
-  B[Browser] --> A[Access: human login]
+  B[Browser] --> P[Public homepage]
+  B --> A[Access: private app and API]
   A --> W[Rio Worker]
   W --> D[(D1: routes and encrypted credentials)]
   W --> S[Access: service authentication]
@@ -50,7 +52,7 @@ bunx --no-install wrangler d1 migrations apply rio --local
 bun run dev
 ```
 
-Open **http://127.0.0.1:7054**. On the configured development machine, **https://rio.dev.hexly.ai** proxies to the same port through the existing Caddy wildcard certificate. Local D1 state and encryption keys are separate from production.
+Open **http://127.0.0.1:7054** for the product homepage or **http://127.0.0.1:7054/app** for conversations and settings. On the configured development machine, **https://rio.dev.hexly.ai** proxies to the same port through the existing Caddy wildcard certificate. Local D1 state and encryption keys are separate from production.
 
 Open **Settings → Voice connection** to save the Azure resource endpoint, GPT-Live deployment name, and API key. Use **Settings → Your agents** to choose each agent’s voice, prompt, and tool approval policy, then start a call from the home screen. See [local voice setup and validation](docs/local-voice.md). Saving configuration does not start a call.
 
@@ -75,6 +77,7 @@ Runtime tests use isolated D1 and Durable Objects, simulated Azure/Hermes respon
 
 - [Architecture and voice coordination](docs/architecture.md)
 - [Deployment, Tunnel setup, operations, and rollback](docs/poc-plan.md)
+- [Public/private routes and Cloudflare Access configuration](docs/access.md)
 - [Text and voice API contract](docs/api.md)
 - [Local Azure voice setup and validation](docs/local-voice.md)
 - [Interface and mobile behavior](docs/experience.md)

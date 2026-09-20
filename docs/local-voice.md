@@ -2,7 +2,7 @@
 
 Implementation, fixture validation, and real Azure/Hermes acceptance: **2026-09-20**.
 
-The local dev server is available at **https://rio.dev.hexly.ai** on port **7054**. Production at **https://rio.hexly.ai** runs the same voice architecture behind Cloudflare Access. Local and production D1 configurations remain separate.
+The local voice application is available at **https://rio.dev.hexly.ai/app** on port **7054**. Production at **https://rio.hexly.ai/app** runs the same voice architecture behind Cloudflare Access. Both root URLs serve the public product homepage. Local and production D1 configurations remain separate.
 
 **The real local voice loop passed.** The owner's saved Azure resource accepted browser WebRTC and an authenticated server sideband. A generated spoken request caused Mongo/default Hermes to read a fresh nonce file through the existing Tunnel. Azure returned the nonce in its output transcript and delivered audio to the browser. The provider confirmed closure and **31.4 seconds** of final usage. This used generated speech as the browser's microphone source. A separate Cherry check also passed, and the owner subsequently confirmed normal production Safari audio. Remaining hardware acceptance is listed below.
 

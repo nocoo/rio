@@ -1,6 +1,6 @@
 # Rio API
 
-All endpoints are same-origin JSON behind Cloudflare Access, except the public GET /api/live liveness endpoint. Mutation requests require an Origin header matching the application origin. Error responses include `{ "error": { "code": "...", "message": "..." } }`. The `X-Request-Id` response header identifies the request; route errors also include it in the error body. Credentials are write-only.
+All API endpoints are same-origin JSON behind Cloudflare Access, except the public GET /api/live liveness endpoint. The public product homepage is `/`; the private browser application is `/app`. Both private path families share the existing Access audience and a domain-scoped cookie. See [Access configuration](access.md). Mutation requests require an Origin header matching the application origin. Error responses include `{ "error": { "code": "...", "message": "..." } }`. The `X-Request-Id` response header identifies the request; route errors also include it in the error body. Credentials are write-only.
 
 Shared TypeScript response types are in `shared/types.ts` and `shared/voice.ts`.
 

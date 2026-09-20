@@ -19,8 +19,9 @@ The installed Hermes runtime is 0.21.1 at `b7ac3ba1cdf89f94dfe86de27e01358b194f4
 
 ```mermaid
 flowchart LR
-    B[Phone or desktop browser] --> A[Access: human identity]
-    A --> W[Rio Worker: assets, API, routing]
+    B[Phone or desktop browser] --> P[Public homepage and assets]
+    B --> A[Access: private app and API]
+    A --> W[Rio Worker: identity, API, routing]
     W <--> D[(D1: ownership, routes, run admission)]
     W --> S[Access: per-gateway Service Auth]
     S --> T[Named Tunnel: rio-mbp]
@@ -30,8 +31,9 @@ flowchart LR
 
 | Surface | Address |
 | --- | --- |
-| Production application | `https://rio.hexly.ai` |
-| Local application | `https://rio.dev.hexly.ai` → local port 7054 |
+| Public product homepage | `https://rio.hexly.ai/` |
+| Private production application | `https://rio.hexly.ai/app` |
+| Local application | `https://rio.dev.hexly.ai/app` → local port 7054 |
 | Mongo / default | `https://rio-tun-mongo.hexly.ai` → loopback 8642 |
 | Cherry / cherry | `https://rio-tun-cherry.hexly.ai` → loopback 8643 |
 
@@ -83,16 +85,20 @@ Accepted messages and directions are displayed immediately, then reconciled agai
 
 The application and gateways have separate Access applications:
 
-- **People:** Access protects `rio.hexly.ai`. The Worker verifies the JWT signature, issuer, audience, expiry, and human subject/email claims. It scopes storage by subject rather than trusting an email header.
+- **People:** The existing `rio-auth` application protects `/app`, `/app/*`, `/api`, and `/api/*` on `rio.hexly.ai`. The more specific existing `/api/live` Bypass remains public. The Worker independently verifies the JWT signature, issuer, audience, expiry, and human subject/email claims on private paths. It scopes storage by subject rather than trusting an email header.
 - **Services:** Each Tunnel hostname accepts only its own service token using a Service Auth policy. The connector also validates the corresponding Access audience. The gateway separately requires its own Hermes API key.
 
 The browser never receives the gateway credentials and never calls a gateway origin directly. AES-GCM encrypts the credentials in D1 using a random IV and `owner ID:gateway ID` as associated data. `ENCRYPTION_KEY` is a Worker Secret. Replacing that key without re-encrypting existing rows makes the saved credentials unreadable.
 
 Mutation requests require the application's Origin header, bodies are limited to 32 KiB, and configured gateway addresses must be HTTPS origins without user information or arbitrary paths. There is no user-controlled transparent proxy. Secret inputs clear after saving or closing Settings.
 
-Static assets run through the Worker authentication path. `workers.dev` and preview URLs are disabled. Production has no `LOCAL_DEV` binding; the local bypass accepts only designated development hosts. Security headers restrict embedding, content sources, and device access. The application permits microphone access from the application origin after an explicit user gesture.
+The homepage, artwork, fonts, and frontend bundles are public and contain no owner data. They still run through the Worker for host validation and security headers. `/app` HTML is served only after authentication and carries `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`. The Worker explicitly serves the application shell for private app paths; unknown public paths do not receive a catch-all SPA document.
 
-`GET /api/live` is the only public application endpoint. It returns service/version/revision metadata without checking the gateway or incurring model calls. Gateway diagnostics check health, capabilities, and durable idempotency separately. Application failure logs contain request IDs and error categories, not credentials or full prompts.
+The public React view neither mounts private view models nor makes business API requests. The private app is loaded lazily after navigating to `/app`; the same-origin Access cookie then authorizes its API calls. Keep Cookie Path Attribute disabled so both path families share the cookie, and retain the existing Access application/audience. See [Access configuration](access.md).
+
+`workers.dev` and preview URLs are disabled. Production has no `LOCAL_DEV` binding; the local bypass accepts only designated development hosts. Security headers restrict embedding, content sources, and device access. Public documents disable microphone access; private app documents permit same-origin capture after an explicit gesture.
+
+`GET /api/live` remains the only public API endpoint. It returns service/version/revision metadata without checking the gateway or incurring model calls. Gateway diagnostics check health, capabilities, and durable idempotency separately. Application failure logs contain request IDs and error categories, not credentials or full prompts.
 
 Tunnel provides outbound connectivity and transport, not application authorization. Both Hermes listeners stay on loopback and no router ports are opened. Quick Tunnels are unsuitable for this SSE path; the documented Quick Tunnel service does not support SSE. [C1–C5][C8]
 
