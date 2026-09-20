@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { version } from '../package.json';
 import { gatewayCredentialsSchema, unseal } from './crypto';
 import { AppError } from './errors';
 import type { GatewayRow } from './models';
@@ -41,7 +42,7 @@ export async function hermes(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20_000);
   const headers = new Headers({
-    'User-Agent': `Rio/${env.APP_VERSION}`,
+    'User-Agent': `Rio/${version}`,
     'Authorization': `Bearer ${credentials.apiKey}`,
     'CF-Access-Client-Id': credentials.accessClientId,
     'CF-Access-Client-Secret': credentials.accessClientSecret,

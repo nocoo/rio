@@ -17,8 +17,7 @@
   "vars": {
     "APP_ORIGIN": "https://rio.hexly.ai",
     "ACCESS_TEAM": "nocoo",
-    "ACCESS_AUD": "163761e9258c70919bb5f4044e5408152f7985e7eb08e2d39e6905bd9a0c8b29",
-    "APP_VERSION": "0.1.0"
+    "ACCESS_AUD": "163761e9258c70919bb5f4044e5408152f7985e7eb08e2d39e6905bd9a0c8b29"
   },
   "d1_databases": [{
     "binding": "DB",

@@ -1,6 +1,7 @@
 import { Hono, type Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { version } from '../package.json';
 import { authenticate, type User } from './auth';
 import { seal, unseal, gatewayCredentialsSchema } from './crypto';
 import { AppError } from './errors';
@@ -30,7 +31,7 @@ app.use('*', async (c, next) => {
   if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'no-store');
 });
 
-app.get('/api/live', c => c.json({ status: 'ok', service: 'rio', version: c.env.APP_VERSION, revision: c.env.VERSION.id || 'local' }));
+app.get('/api/live', c => c.json({ status: 'ok', service: 'rio', version, revision: c.env.VERSION.id || 'local' }));
 
 app.use('*', async (c, next) => {
   c.set('user', await authenticate(c.req.raw, c.env));

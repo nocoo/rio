@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import { Miniflare, Response as RuntimeResponse, WebSocketPair as RuntimeWebSocketPair, convertV4MiniflareOptions, type V4FetchHandler } from 'miniflare';
+import { version } from '../package.json';
 
 const origin = 'https://rio.example.com';
 const audience = 'rio-test-audience';
@@ -91,7 +92,7 @@ beforeAll(async () => {
     modules: true, scriptPath: resolve('dist/rio/index.js'), compatibilityDate: '2026-09-18', compatibilityFlags: ['nodejs_compat'],
     d1Databases: { DB: 'rio-isolated-test' },
     durableObjects: { VOICE_SESSIONS: { className: 'VoiceSession', useSQLite: true } },
-    bindings: { APP_ORIGIN: origin, ACCESS_TEAM: 'test-team', ACCESS_AUD: audience, APP_VERSION: 'test', VERSION: { id: 'test' }, ENCRYPTION_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64') },
+    bindings: { APP_ORIGIN: origin, ACCESS_TEAM: 'test-team', ACCESS_AUD: audience, VERSION: { id: 'test' }, ENCRYPTION_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64') },
     serviceBindings: { ASSETS: () => new RuntimeResponse('<html>Protected Rio</html>') },
     outboundService: outbound,
   }));
@@ -147,7 +148,9 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
   });
 
   it('protects assets and APIs, requires human JWTs, and enforces origin and input limits', async () => {
-    expect((await request('/api/live', { token: null })).status).toBe(200);
+    const live = await request('/api/live', { token: null });
+    expect(live.status).toBe(200);
+    expect(await live.json()).toEqual({ status: 'ok', service: 'rio', version, revision: 'test' });
     for (const path of ['/', '/api/me', '/api/gateways']) expect((await request(path, { token: null })).status).toBe(401);
     expect((await request('/api/me', { token: 'forged.jwt.token' })).status).toBe(401);
     expect((await request('/api/me', { token: await sign({ email: undefined }) })).status).toBe(401);
