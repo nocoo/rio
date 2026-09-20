@@ -3,11 +3,11 @@ import { AppError } from './errors';
 import { liveInstructions } from './voice-context';
 import { voiceCredentials, type VoiceSettingsRow } from './voice-settings';
 
-function providerError(status: number): AppError {
+function providerError(status: number, control = false): AppError {
   if (status === 401 || status === 403) return new AppError(502, 'AZURE_AUTH_REJECTED', 'Azure rejected the credential or this resource cannot use GPT-Live. Check Voice settings and model access.');
-  if (status === 404) return new AppError(502, 'AZURE_DEPLOYMENT_MISSING', 'Azure could not find GPT-Live at this endpoint. Check the resource and deployment name.');
+  if (status === 404) return control ? new AppError(502, 'AZURE_SESSION_MISSING', 'Azure could not find this voice session. Its control connection could not be attached.') : new AppError(502, 'AZURE_DEPLOYMENT_MISSING', 'Azure could not find GPT-Live at this endpoint. Check the resource and deployment name.');
   if (status === 429) return new AppError(429, 'AZURE_CAPACITY', 'Azure is at its voice capacity limit. Wait before starting another call.');
-  return new AppError(502, 'AZURE_REQUEST_REJECTED', `Azure could not start the voice connection (HTTP ${status}). Check the deployment and supported voice.`);
+  return new AppError(502, 'AZURE_REQUEST_REJECTED', control ? `Azure could not attach the voice control connection (HTTP ${status}). Check the resource API key in Voice settings.` : `Azure could not start the voice connection (HTTP ${status}). Check the deployment and supported voice.`);
 }
 
 export async function createAzureSession(env: Env, settings: VoiceSettingsRow, sdp: string) {
@@ -33,10 +33,10 @@ export async function attachAzureSession(env: Env, settings: VoiceSettingsRow, i
   const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
     response = await fetch(`${settings.endpoint}/openai/v1/live/sessions/${encodeURIComponent(id)}/attach`, {
-      headers: { Upgrade: 'websocket', Authorization: `Bearer ${apiKey}` }, redirect: 'manual', signal: controller.signal,
+      headers: { Upgrade: 'websocket', 'api-key': apiKey }, redirect: 'manual', signal: controller.signal,
     });
   } catch { throw new AppError(503, 'AZURE_CONTROL_UNREACHABLE', 'The voice control connection could not be established.'); }
   finally { clearTimeout(timeout); }
-  if (response.status !== 101 || !response.webSocket) { await response.body?.cancel(); throw providerError(response.status); }
+  if (response.status !== 101 || !response.webSocket) { await response.body?.cancel(); throw providerError(response.status, true); }
   return response.webSocket;
 }

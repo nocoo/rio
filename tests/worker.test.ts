@@ -33,13 +33,16 @@ beforeAll(async () => {
     const url = new URL(request.url);
     if (url.hostname === 'test-team.cloudflareaccess.com') return RuntimeResponse.json({ keys: [jwk] });
     if (url.hostname === 'rio-voice.openai.azure.com') {
-      expect(request.headers.get('Authorization')).toBe('Bearer test-azure-private-key');
       if (request.method === 'POST' && url.pathname === '/openai/v1/live/sessions') {
+        expect(request.headers.get('Authorization')).toBe('Bearer test-azure-private-key');
         const body = await request.json() as Record<string, any>;
         voiceCreates.push(body);
         return RuntimeResponse.json({ session: { id: `sess_test_${voiceCreates.length}` }, transport: { type: 'webrtc', sdp: 'v=0\r\ns=fixture-answer\r\n' } });
       }
       if (url.pathname.endsWith('/attach')) {
+        if (request.headers.get('Authorization')) return new RuntimeResponse(null, { status: 302, headers: { Location: `wss://${url.host}${url.pathname}?api-key=test-azure-private-key` } });
+        expect(request.headers.get('api-key')).toBe('test-azure-private-key');
+        expect(url.search).toBe('');
         const pair = new RuntimeWebSocketPair();
         providerSocket = pair[1];
         providerSocket.accept();
