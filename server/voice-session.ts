@@ -56,6 +56,8 @@ export class VoiceSession extends DurableObject<Env> {
   private eventQueue: Promise<void> = Promise.resolve();
   private driveTimer: ReturnType<typeof setTimeout> | null = null;
   private driving = false;
+  private driveFailures = 0;
+  private driveError: string | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -319,7 +321,6 @@ export class VoiceSession extends DurableObject<Env> {
           const row = await ownedRun(this.env, s.owner, s.task.runId);
           await hermesJson(this.env, gateway, `/v1/runs/${row.hermes_id}/steer`, { method: 'POST', body: { input: delegation.display } });
           s.task.resultSafe = true;
-          s.error = null;
           this.append('thinking', delegation.id, 'The current task has received the latest spoken context and is still in progress.');
         } else {
           const { run } = await submitRun(this.env, gateway, { ...conversation, active_run_id: null }, {
@@ -329,7 +330,6 @@ export class VoiceSession extends DurableObject<Env> {
           s.requestedThroughMs = context.userEndMs;
           s.task = { runId: run.id, delegationId: delegation.id, delivered: false, stopped: false, resultSafe: true };
           s.run = runView(run);
-          s.error = null;
           s.activity = 'Working on your request';
           await this.persist();
           this.append('thinking', delegation.id, 'Your task is in progress. Share verified results when they arrive.');
@@ -355,10 +355,21 @@ export class VoiceSession extends DurableObject<Env> {
         }
         this.events?.close(); this.events = null;
       }
+      this.driveFailures = 0;
+      if (s.error === this.driveError) s.error = null;
+      this.driveError = null;
       await this.persist();
     } catch (error) {
       if (s.status === 'active') {
-        s.error = error instanceof AppError ? error.message : 'Could not check the Hermes task. Its request is preserved and will be checked again.';
+        this.driveFailures++;
+        const retryable = error instanceof AppError && ['GATEWAY_UNREACHABLE', 'GATEWAY_UNAVAILABLE', 'GATEWAY_BUSY'].includes(error.code);
+        if (s.task?.resultSafe === false) {
+          s.error = 'Your correction was not confirmed. Review the task before relying on its result.';
+          this.driveError = null;
+        } else if ((!retryable || this.driveFailures >= 3) && (!s.error || s.error === this.driveError)) {
+          this.driveError = error instanceof AppError ? error.message : 'Could not check the Hermes task. Its request is preserved and will be checked again.';
+          s.error = this.driveError;
+        }
         await this.persist();
       }
     } finally { this.driving = false; }
