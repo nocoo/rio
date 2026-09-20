@@ -14,6 +14,7 @@ test('saves Azure settings, clears the key, and restores the saved configuration
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/gateways') return route.fulfill({ json: { gateways } });
+    if (path === '/api/voice/sessions/current') return route.fulfill({ json: { session: null } });
     if (path === '/api/conversations') return route.fulfill({ json: { conversations: [] } });
     if (path === '/api/voice/settings') {
       if (request.method() === 'PUT') {
@@ -28,8 +29,8 @@ test('saves Azure settings, clears the key, and restores the saved configuration
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Voice', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'A voice of your own.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Voice connection', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'A natural connection.' })).toBeVisible();
   await page.getByLabel('Azure endpoint', { exact: true }).fill('https://rio-test.openai.azure.com');
   await page.getByLabel('Deployment name', { exact: true }).fill('my-live-deployment');
   await page.getByLabel('API key', { exact: true }).fill('fixture-azure-key');
@@ -39,7 +40,7 @@ test('saves Azure settings, clears the key, and restores the saved configuration
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Voice', exact: true }).click();
+  await page.getByRole('button', { name: 'Voice connection', exact: true }).click();
   await expect(page.getByLabel('Deployment name')).toHaveValue('my-live-deployment');
   await expect(page.getByLabel('API key Saved securely')).toHaveValue('');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -47,6 +48,7 @@ test('saves Azure settings, clears the key, and restores the saved configuration
 });
 
 test('responsive settings, profile routing, and streamed conversation', async ({ page }) => {
+  await page.addInitScript(() => { if (!localStorage.getItem('rio.gateway-id')) localStorage.setItem('rio.gateway-id', 'removed-agent'); });
   let selected = '';
   let submitted = 0;
   let status = 'running';
@@ -58,6 +60,8 @@ test('responsive settings, profile routing, and streamed conversation', async ({
     const path = new URL(request.url()).pathname;
     const json = (value: unknown) => route.fulfill({ status: 200, json: value });
     if (path === '/api/gateways') return json({ gateways });
+    if (path === '/api/voice/settings') return json({ settings: null });
+    if (path === '/api/voice/sessions/current') return json({ session: null });
     if (path === '/api/conversations' && request.method() === 'GET') return json({ conversations: conversation ? [conversation] : [] });
     if (path === '/api/conversations') {
       selected = request.postDataJSON().gatewayId;
@@ -76,19 +80,25 @@ test('responsive settings, profile routing, and streamed conversation', async ({
     return route.fulfill({ status: 404, json: { error: { message: `Unmocked request: ${path}` } } });
   });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'A little clarity. A natural conversation.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Let it flow.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toContainText('Mongo');
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your gateways.', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Add gateway', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your agents.', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Add agent', exact: true }).click();
   await expect(page.getByLabel('Access client ID', { exact: true })).toHaveAttribute('required', '');
   await expect(page.getByLabel('Hermes API key', { exact: true })).toHaveAttribute('type', 'password');
   await page.getByLabel('Hermes API key', { exact: true }).fill('temporary-test-secret');
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Select gateway', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Select agent', exact: true }).first().click();
   await page.getByRole('menuitem').filter({ hasText: 'Cherry' }).click();
-  await page.getByRole('textbox', { name: 'Message Hermes', exact: true }).fill('Hello Cherry');
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toContainText('Cherry');
+  expect(await page.evaluate(() => localStorage.getItem('rio.gateway-id'))).toBe('cherry');
+  await page.getByRole('button', { name: 'Text conversations', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: /voice|microphone/i })).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Message agent', exact: true }).fill('Hello Cherry');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(page.getByText('Hello from Cherry.', { exact: true })).toBeVisible();
   await expect(page.getByText('Hello from Cherry.', { exact: true })).toHaveCount(1);
@@ -109,6 +119,8 @@ test('keeps successive messages and accepted directions visible while history ca
     const path = new URL(request.url()).pathname;
     const json = (value: unknown) => route.fulfill({ json: value });
     if (path === '/api/gateways') return json({ gateways });
+    if (path === '/api/voice/settings') return json({ settings: null });
+    if (path === '/api/voice/sessions/current') return json({ session: null });
     if (path === '/api/conversations') return json(request.method() === 'POST' ? { conversation } : { conversations: [conversation] });
     if (path === '/api/conversations/thread') return json({ conversation, messages });
     if (path === '/api/conversations/thread/runs') {
@@ -127,13 +139,14 @@ test('keeps successive messages and accepted directions visible while history ca
     return route.fulfill({ status: 404, json: { error: { message: `Unexpected request: ${path}` } } });
   });
   const submit = async (content: string, busy = false) => {
-    const composer = page.getByRole('textbox', { name: busy ? 'Steer the current task' : 'Message Hermes', exact: true });
+    const composer = page.getByRole('textbox', { name: busy ? 'Steer the current task' : 'Message agent', exact: true });
     await composer.fill(content);
     if (testInfo.project.name === 'desktop') await composer.press('Enter');
     else await page.getByRole('button', { name: busy ? 'Send direction' : 'Send message', exact: true }).click();
     await expect(page.locator('#message')).toHaveValue('');
   };
   await page.goto('/');
+  await page.getByRole('button', { name: 'Text conversations', exact: true }).click();
   await submit('Read the file');
   await expect(page.locator('.message.user .message-content')).toHaveText(['Read the file']);
   await submit('Keep the answer brief.', true);
@@ -141,7 +154,7 @@ test('keeps successive messages and accepted directions visible while history ca
   expect(directions).toEqual(['Keep the answer brief.']);
   messages.push({ id: 'assistant-1', role: 'assistant', content: 'The file is ready.' });
   states.set('run-1', 'completed');
-  await expect(page.getByRole('textbox', { name: 'Message Hermes', exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Message agent', exact: true })).toBeVisible();
   await expect(page.locator('.message .message-content')).toHaveText(['Read the file', 'Keep the answer brief.', 'The file is ready.']);
   for (const turn of [2, 3]) {
     await submit('Check again.');
@@ -153,4 +166,50 @@ test('keeps successive messages and accepted directions visible while history ca
   }
   expect(submitted).toBe(3);
   await expect(page.locator('.message.user .message-label')).toHaveCount(0);
+});
+
+test('edits each agent voice and full prompt while deriving identity from its name', async ({ page }) => {
+  let agents = gateways.map(gateway => ({ ...gateway }));
+  let saved = 0;
+  const unexpected: string[] = [];
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/gateways') return route.fulfill({ json: { gateways: agents } });
+    if (path === '/api/conversations') return route.fulfill({ json: { conversations: [] } });
+    if (path === '/api/voice/settings') return route.fulfill({ json: { settings: null } });
+    if (path === '/api/voice/sessions/current') return route.fulfill({ json: { session: null } });
+    if (path === '/api/gateways/cherry' && request.method() === 'PUT') {
+      const input = request.postDataJSON();
+      expect(input.apiKey).toBe('');
+      expect(input.accessClientSecret).toBe('');
+      saved++;
+      agents = agents.map(gateway => gateway.id === 'cherry' ? { ...gateway, name: input.name, voice: input.voice, prompt: input.prompt } : gateway);
+      return route.fulfill({ json: { gateway: agents[1] } });
+    }
+    unexpected.push(path);
+    return route.fulfill({ status: 500 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Cherry', exact: true }).click();
+  await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue(defaultAgentPrompt);
+  await page.getByLabel('Agent name', { exact: true }).fill('Cherry Studio');
+  await expect(page.getByText('You are Cherry Studio.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Voice', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'willow', exact: true }).click();
+  await page.getByLabel('Prompt', { exact: true }).fill('Speak gently. Help me plan creative projects.');
+  await page.getByRole('button', { name: 'Save agent', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Edit Cherry Studio', exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Cherry Studio', exact: true }).click();
+  await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue('Speak gently. Help me plan creative projects.');
+  await expect(page.getByRole('button', { name: 'Voice', exact: true })).toContainText('willow');
+  await page.getByRole('button', { name: 'Reset to default', exact: true }).click();
+  await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue(defaultAgentPrompt);
+  expect(agents[0].prompt).toBe(defaultAgentPrompt);
+  expect(agents[0].voice).toBe('marin');
+  expect(saved).toBe(1);
+  expect(unexpected).toEqual([]);
 });

@@ -34,7 +34,7 @@ function mediaError(error: unknown) {
   return error instanceof Error ? error.message : 'The voice connection could not start.';
 }
 
-export function useVoice(open: boolean, prepare: () => Promise<Conversation>, onEnded: (id: string) => void) {
+export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: string) => void) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [settings, setSettings] = useState<VoiceSettings | null>(null);
   const [session, setSession] = useState<VoiceSession | null>(null);
@@ -135,7 +135,6 @@ export function useVoice(open: boolean, prepare: () => Promise<Conversation>, on
   }
 
   useEffect(() => {
-    if (!open) return;
     let disposed = false;
     phaseTo('loading'); setError(''); setOwned(false); setMuted(false); setQuiet(false); setPlaybackBlocked(false); setFragments([]); setSession(null); current.current = null;
     void Promise.all([api<{ settings: VoiceSettings | null }>('/voice/settings'), api<{ session: VoiceSession | null }>('/voice/sessions/current')]).then(([configuration, active]) => {
@@ -156,7 +155,18 @@ export function useVoice(open: boolean, prepare: () => Promise<Conversation>, on
       window.removeEventListener('pagehide', leave);
       leave();
     };
-  }, [open]);
+  }, []);
+
+  async function refreshSettings() {
+    const { settings } = await api<{ settings: VoiceSettings | null }>('/voice/settings');
+    setSettings(settings);
+  }
+
+  function reset() {
+    if (starting.current || (current.current && voiceIsOpen(current.current.status))) return;
+    current.current = null; setSession(null); setFragments([]); setError(''); setElapsed(0); setOwned(false);
+    phaseTo('ready');
+  }
 
   async function start() {
     if (starting.current || !settings || (current.current && voiceIsOpen(current.current.status))) return;
@@ -288,5 +298,5 @@ export function useVoice(open: boolean, prepare: () => Promise<Conversation>, on
     finally { setControlPending(false); }
   }
 
-  return { phase, settings, session, fragments, error, muted, quiet, playbackBlocked, levels, elapsed, owned, controlPending, start, end, toggleMic, toggleSpeaker, enablePlayback, control };
+  return { phase, settings, session, fragments, error, muted, quiet, playbackBlocked, levels, elapsed, owned, controlPending, start, end, toggleMic, toggleSpeaker, enablePlayback, control, refreshSettings, reset };
 }
