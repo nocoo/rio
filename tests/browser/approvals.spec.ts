@@ -34,7 +34,7 @@ for (const approvalMode of ['ask', 'auto'] as const) {
       }
       return route.fulfill({ status: 500, json: { error: { message: `Unexpected request: ${path}` } } });
     });
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByRole('button', { name: 'Text conversations', exact: true }).click();
     await page.getByRole('textbox', { name: 'Message agent', exact: true }).fill('Read the file');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();

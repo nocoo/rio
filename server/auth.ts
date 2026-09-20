@@ -3,6 +3,10 @@ import { AppError } from './errors';
 
 export interface User { id: string; email: string; name: string }
 
+export function isLocalRequest(request: Request, env: Env): boolean {
+  return env.LOCAL_DEV === 'true' && ['rio.dev.hexly.ai', '127.0.0.1', 'localhost'].includes(new URL(request.url).hostname);
+}
+
 export async function verifyAccess(token: string, team: string, audience: string, keys: JWTVerifyGetKey): Promise<User> {
   try {
     const { payload } = await jwtVerify(token, keys, {
@@ -19,11 +23,9 @@ export async function verifyAccess(token: string, team: string, audience: string
 }
 
 export async function authenticate(request: Request, env: Env): Promise<User> {
-  const host = new URL(request.url).hostname;
-  if (env.LOCAL_DEV === 'true' && ['rio.dev.hexly.ai', '127.0.0.1', 'localhost'].includes(host)) {
+  if (isLocalRequest(request, env)) {
     return { id: 'local-developer', email: 'local@rio.dev.hexly.ai', name: 'You' };
   }
-  if (new URL(request.url).origin !== env.APP_ORIGIN) throw new AppError(403, 'INVALID_HOST', 'Use the protected Rio address.');
   const token = request.headers.get('Cf-Access-Jwt-Assertion');
   if (!token) throw new AppError(401, 'LOGIN_REQUIRED', 'Sign in to Rio to continue.');
   const issuer = `https://${env.ACCESS_TEAM}.cloudflareaccess.com`;

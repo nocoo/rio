@@ -27,7 +27,7 @@ test('saves Azure settings, clears the key, and restores the saved configuration
     unexpected.push(path);
     return route.fulfill({ status: 404, json: { error: { message: 'Unexpected request' } } });
   });
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Voice connection', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'A natural connection.' })).toBeVisible();
@@ -79,7 +79,7 @@ test('responsive settings, profile routing, and streamed conversation', async ({
     if (path === '/api/runs/run') return json({ run: { id: 'run', conversationId: 'conversation', status, output: 'Hello from Cherry.' } });
     return route.fulfill({ status: 404, json: { error: { message: `Unmocked request: ${path}` } } });
   });
-  await page.goto('/');
+  await page.goto('/app');
   await expect(page.getByRole('heading', { name: 'Let it flow.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toContainText('Mongo');
   await page.evaluate(() => document.fonts.ready);
@@ -146,7 +146,7 @@ test('keeps successive messages and accepted directions visible while history ca
     else await page.getByRole('button', { name: busy ? 'Send direction' : 'Send message', exact: true }).click();
     await expect(page.locator('#message')).toHaveValue('');
   };
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByRole('button', { name: 'Text conversations', exact: true }).click();
   await submit('Read the file');
   await expect(page.locator('.message.user .message-content')).toHaveText(['Read the file']);
@@ -191,7 +191,7 @@ test('saves each agent voice, prompt, and approval policy independently', async 
     unexpected.push(path);
     return route.fulfill({ status: 500 });
   });
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Cherry', exact: true }).click();
   await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue(defaultAgentPrompt);

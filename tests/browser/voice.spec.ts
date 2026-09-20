@@ -121,7 +121,7 @@ test('carries native audio, locks the screen, and releases media when ending or 
     unexpected.push(path);
     return route.fulfill({ status: 404, json: { error: { message: 'Unexpected fixture request' } } });
   });
-  await page.goto('/');
+  await page.goto('/app');
   await expect(page.getByRole('button', { name: 'Start voice conversation', exact: true })).toBeVisible();
   expect(starts).toBe(0);
   await page.screenshot({ path: `.dream-loop/voice-ready-${testInfo.project.name}.png`, animations: 'disabled' });
@@ -258,7 +258,7 @@ test('opens voice configuration without requesting audio or creating a session',
     unexpected.push(path);
     return route.fulfill({ status: 500 });
   });
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByRole('button', { name: 'Set up your voice', exact: true }).click();
   await expect(page.getByLabel('Azure endpoint', { exact: true })).toBeVisible();
   expect(unexpected).toEqual([]);
@@ -276,7 +276,7 @@ test('handles microphone denial before creating any session', async ({ page }) =
     unexpected.push(path);
     return route.fulfill({ status: 500 });
   });
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByRole('button', { name: 'Start voice conversation', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Allow microphone access for Rio');
   await expect(page.getByRole('button', { name: 'Talk again', exact: true })).toBeVisible();

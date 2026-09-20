@@ -101,7 +101,7 @@ beforeAll(async () => {
     d1Databases: { DB: 'rio-isolated-test' },
     durableObjects: { VOICE_SESSIONS: { className: 'VoiceSession', useSQLite: true } },
     bindings: { APP_ORIGIN: origin, ACCESS_TEAM: 'test-team', ACCESS_AUD: audience, VERSION: { id: 'test' }, ENCRYPTION_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64') },
-    serviceBindings: { ASSETS: () => new RuntimeResponse('<html>Protected Rio</html>') },
+    serviceBindings: { ASSETS: request => new RuntimeResponse(new URL(request.url).pathname === '/' ? '<html>Rio website</html>' : 'Public asset', { headers: { 'Content-Type': new URL(request.url).pathname === '/' ? 'text/html' : 'text/plain' } }) },
     outboundService: outbound,
   }));
   const db = await worker.getD1Database('DB');
@@ -155,21 +155,50 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     expect(calls).toHaveLength(previous);
   });
 
-  it('protects assets and APIs, requires human JWTs, and enforces origin and input limits', async () => {
+  it('publishes the homepage and assets without exposing the app or private APIs', async () => {
     const live = await request('/api/live', { token: null });
     expect(live.status).toBe(200);
     expect(await live.json()).toEqual({ status: 'ok', service: 'rio', version, revision: 'test' });
-    for (const path of ['/', '/api/me', '/api/gateways']) expect((await request(path, { token: null })).status).toBe(401);
+    for (const path of ['/', '/images/rainforest-river.webp', '/rio-parrot.png', '/assets/index.js', '/robots.txt', '/sitemap.xml']) {
+      const response = await request(path, { token: null });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Permissions-Policy')).toContain('microphone=()');
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(response.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+    }
+    expect((await request('/', { token: 'stale.cookie.is.ignored' })).status).toBe(200);
+    for (const path of ['/app', '/app/', '/app/settings', '/api', '/api/', '/api/me', '/api/gateways', '/api/conversations', '/api/voice/settings', '/api/voice/sessions/current', '/api/live/private']) {
+      for (const method of ['GET', 'HEAD', 'POST']) {
+        const response = await request(path, { method, token: null });
+        expect(response.status).toBe(401);
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow');
+      }
+    }
+    for (const path of ['/app', '/app/', '/app/settings']) {
+      const response = await request(path);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('<html>Rio website</html>');
+      expect(response.headers.get('Permissions-Policy')).toContain('microphone=(self)');
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+    }
+    expect((await request('/api/not-a-route')).status).toBe(404);
+    expect((await request('/api')).status).toBe(404);
+    for (const path of ['/', '/app', '/api/live', '/api/me', '/images/rainforest-river.webp']) {
+      expect((await request(path, { host: 'https://rio.workers.dev' })).status).toBe(403);
+    }
+  });
+
+  it('requires human JWTs and enforces origin and input limits', async () => {
+    expect((await request('/app', { token: 'forged.jwt.token' })).status).toBe(401);
     expect((await request('/api/me', { token: 'forged.jwt.token' })).status).toBe(401);
     expect((await request('/api/me', { token: await sign({ email: undefined }) })).status).toBe(401);
     for (const claims of [{ aud: 'another-app' }, { iss: 'https://attacker.example.com' }, { exp: 1 }, { nbf: Math.floor(Date.now() / 1000) + 3600 }]) {
       expect((await request('/api/me', { token: await sign(claims) })).status).toBe(401);
     }
-    expect((await request('/api/me', { host: 'https://rio.workers.dev' })).status).toBe(403);
     expect((await request('/api/gateways', { body: {}, requestOrigin: '' })).status).toBe(403);
     expect((await request('/api/gateways', { body: {}, requestOrigin: 'https://attacker.example.com' })).status).toBe(403);
     expect((await request('/api/gateways', { body: { extra: 'x'.repeat(33_000) } })).status).toBe(413);
-    expect((await request('/', {})).status).toBe(200);
     for (const url of ['http://mongo.example.com', 'https://127.0.0.1', 'https://private.local', 'https://user:password@mongo.example.com', 'https://mongo.example.com/path']) {
       expect((await request('/api/gateways', { body: { name: 'Mongo', machine: 'Mac', profile: 'default', url, ...agentDefaults, ...credentials } })).status).toBe(400);
     }

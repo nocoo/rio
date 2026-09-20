@@ -2,7 +2,7 @@ import { Hono, type Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { version } from '../package.json';
-import { authenticate, type User } from './auth';
+import { authenticate, isLocalRequest, type User } from './auth';
 import { seal, unseal, gatewayCredentialsSchema } from './crypto';
 import { AppError } from './errors';
 import { hermes, hermesJson } from './hermes';
@@ -19,6 +19,7 @@ export { VoiceSession } from './voice-session';
 
 export type AppEnv = { Bindings: Env; Variables: { user: User; requestId: string } };
 const app = new Hono<AppEnv>();
+const privatePaths = /^\/(?:app|api)(?:\/|$)/;
 
 app.use('*', async (c, next) => {
   c.set('requestId', crypto.randomUUID());
@@ -26,17 +27,29 @@ app.use('*', async (c, next) => {
   c.header('X-Request-Id', c.get('requestId'));
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'no-referrer');
-  c.header('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  c.header('Permissions-Policy', `camera=(), microphone=${c.req.path === '/app' || c.req.path.startsWith('/app/') ? '(self)' : '()'}, geolocation=()`);
   c.header('X-Frame-Options', 'DENY');
   c.header('Content-Security-Policy', `default-src 'self'; script-src 'self'${c.env.LOCAL_DEV === 'true' ? " 'unsafe-inline'" : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; connect-src 'self'${c.env.LOCAL_DEV === 'true' ? ' ws: wss:' : ''}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`);
-  if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'no-store');
+  if (privatePaths.test(c.req.path)) {
+    c.header('Cache-Control', 'no-store');
+    c.header('X-Robots-Tag', 'noindex, nofollow');
+  }
+});
+
+app.use('*', async (c, next) => {
+  if (!isLocalRequest(c.req.raw, c.env) && new URL(c.req.url).origin !== c.env.APP_ORIGIN) {
+    throw new AppError(403, 'INVALID_HOST', 'Use the Rio website address.');
+  }
+  await next();
 });
 
 app.get('/api/live', c => c.json({ status: 'ok', service: 'rio', version, revision: c.env.VERSION.id || 'local' }));
 
 app.use('*', async (c, next) => {
-  c.set('user', await authenticate(c.req.raw, c.env));
-  assertOrigin(c.req.raw, c.env.LOCAL_DEV === 'true' ? new URL(c.req.url).origin : c.env.APP_ORIGIN);
+  if (privatePaths.test(c.req.path)) {
+    c.set('user', await authenticate(c.req.raw, c.env));
+    assertOrigin(c.req.raw, c.env.LOCAL_DEV === 'true' ? new URL(c.req.url).origin : c.env.APP_ORIGIN);
+  }
   await next();
 });
 
@@ -204,7 +217,8 @@ app.post('/api/runs/:id/:action', async c => {
 app.route('/api/voice/settings', voiceSettingsRoutes);
 app.route('/api/voice/sessions', voiceRoutes);
 
-app.all('/api/*', () => { throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.'); });
+app.on('ALL', ['/api', '/api/*'], () => { throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.'); });
+app.on('GET', ['/app', '/app/*'], c => c.env.ASSETS.fetch(new Request(new URL('/', c.req.url), c.req.raw)));
 app.get('*', c => c.env.ASSETS.fetch(c.req.raw));
 
 app.onError((error, c) => {

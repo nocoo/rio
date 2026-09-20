@@ -50,7 +50,7 @@ for (const stage of ['microphone', 'session'] as const) {
       unexpected.push(path);
       return route.fulfill({ status: 500 });
     });
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByRole('button', { name: 'Start voice conversation', exact: true }).click();
     if (stage === 'session') await expect.poll(() => starts).toBe(1);
     else await expect.poll(() => page.evaluate(() => !!(window as any).__rioCompleteCapture)).toBe(true);

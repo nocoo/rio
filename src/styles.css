@@ -57,7 +57,9 @@ button, input, textarea, summary { outline-offset: 4px; }
 .forest-vignette { background: radial-gradient(ellipse at 50% 43%, transparent 32%, #001b1b30 85%), linear-gradient(0deg, #05262075, transparent 28%, transparent 80%, #05262030); }
 .forest-grain { opacity: .038; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23n)' d='M0 0h180v180H0z'/%3E%3C/svg%3E"); }
 .site-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: var(--space-3) var(--space-5); min-height: 106px; gap: var(--space-3); }
-.brand-button { justify-self: start; padding: 0; border-radius: var(--radius-sm); }
+.brand-button { justify-self: start; padding: 0; border-radius: var(--radius-sm); text-decoration: none; }
+.app-loading { min-height: 100svh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); }
+.app-loading p { color: var(--muted); font-size: 14px; }
 .brand { display: inline-flex; align-items: center; gap: 12px; }
 .brand img { width: 48px; height: 48px; object-fit: contain; filter: drop-shadow(0 4px 12px #0003); }
 .brand-name { font: 48px/.85 var(--serif); letter-spacing: -2px; margin-top: -6px; }
