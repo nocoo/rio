@@ -60,6 +60,8 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
           (window as any).__rioFixturePeer.channel = channel;
           channel.onmessage = event => (window as any).__rioFixturePeer.commands.push(JSON.parse(String(event.data)));
           channel.onopen = () => {
+            (window as any).__rioFixturePeer.microphoneHeldUntilStart = (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => !track.enabled);
+            channel.send(JSON.stringify({ type: 'session.started', session: { id: 'fixture-session', status: 'active' } }));
             channel.send(JSON.stringify({ type: 'session.input_transcript.delta', delta: 'Could you read the note on my Mac?', start_ms: 100, end_ms: 1000 }));
             channel.send(JSON.stringify({ type: 'session.output_transcript.delta', delta: 'Of course. Let me check with Hermes.', start_ms: 1100, end_ms: 1800 }));
             channel.send(JSON.stringify({ type: 'session.delegation.created', offset_ms: 1900, delegation: { id: 'browser-must-not-execute', target: 'client' } }));
@@ -99,12 +101,16 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
   await page.screenshot({ path: `.dream-loop/voice-ready-${testInfo.project.name}.png`, animations: 'disabled' });
   await page.getByRole('button', { name: 'Start voice conversation', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Mute microphone', exact: true })).toBeVisible({ timeout: 15_000 });
+  expect(await page.evaluate(() => (window as any).__rioFixturePeer.microphoneHeldUntilStart)).toBe(true);
+  expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => track.enabled))).toBe(true);
   await expect(page.getByText('Could you read the note on my Mac?', { exact: true })).toBeVisible();
   await expect(page.getByText('Of course. Let me check with Hermes.', { exact: true })).toBeVisible();
   await expect(page.getByText('Speaking', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Mute microphone', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Unmute microphone', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => !track.enabled))).toBe(true);
+  await page.evaluate(() => (window as any).__rioFixturePeer.channel.send(JSON.stringify({ type: 'session.started', session: { status: 'active' } })));
+  await expect.poll(() => page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => !track.enabled))).toBe(true);
   await page.getByRole('button', { name: 'Unmute microphone', exact: true }).click();
   await page.getByRole('button', { name: 'Mute speaker', exact: true }).click();
   await expect(page.getByText('Sound off', { exact: true })).toBeVisible();

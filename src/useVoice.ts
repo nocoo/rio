@@ -14,6 +14,7 @@ interface Media {
   output: AnalyserNode | null;
   meter: ReturnType<typeof setInterval> | null;
   id: string | null;
+  started: boolean;
 }
 
 async function gatherIce(peer: RTCPeerConnection) {
@@ -171,7 +172,7 @@ export function useVoice(open: boolean, prepare: () => Promise<Conversation>, on
       const audio = new Audio();
       audio.autoplay = true; audio.setAttribute('playsinline', '');
       const context = new AudioContext();
-      m = { peer, channel, audio, context, microphone: null, input: null, output: null, meter: null, id: null };
+      m = { peer, channel, audio, context, microphone: null, input: null, output: null, meter: null, id: null, started: false };
       media.current = m;
       await context.resume();
       if (!valid()) return;
@@ -195,17 +196,19 @@ export function useVoice(open: boolean, prepare: () => Promise<Conversation>, on
           setError('The audio connection was interrupted. Your Hermes task is preserved.'); void end();
         }
       };
-      channel.onopen = () => {
-        if (media.current !== resource || !valid() || current.current?.status !== 'active') return;
+      const activate = () => {
+        if (media.current !== resource || !valid() || currentPhase.current !== 'starting' || current.current?.status !== 'active' || !resource.started || channel.readyState !== 'open') return;
         microphone.getAudioTracks().forEach(track => { track.enabled = true; });
         phaseTo('connected');
         void context.resume().catch(() => {});
       };
+      channel.onopen = activate;
       channel.onmessage = message => {
         if (media.current !== resource) return;
         let event: Record<string, any>;
         try { event = JSON.parse(String(message.data)); } catch { return; }
         if (!event || typeof event !== 'object' || Array.isArray(event)) return;
+        if (event.type === 'session.started') { resource.started = true; activate(); }
         if (['session.input_transcript.delta', 'session.output_transcript.delta'].includes(event.type) && typeof event.delta === 'string' && typeof event.start_ms === 'number' && typeof event.end_ms === 'number') {
           setFragments(previous => keepVoiceFragment(previous, { role: event.type === 'session.input_transcript.delta' ? 'user' : 'assistant', text: event.delta, startMs: event.start_ms, endMs: event.end_ms }));
         }
