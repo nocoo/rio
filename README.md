@@ -5,7 +5,7 @@
 
 Rio is a lightweight web client for your local Hermes agents. Choose an agent, send a message, and use its existing models, tools, and memory from your phone or computer.
 
-The text POC is deployed at **https://rio.hexly.ai**, protected by Cloudflare Access. Both the default and cherry profiles have passed real file-reading, conversation, and routing checks through the deployed Worker. GPT-Live voice and provider settings are the next phase; no voice sessions have been created.
+The text POC is deployed at **https://rio.hexly.ai**, protected by Cloudflare Access. Both the default and cherry profiles have passed real file-reading, conversation, and routing checks through the deployed Worker. Azure Foundry GPT-Live 1 is available locally at **https://rio.dev.hexly.ai**: a real voice request reached Mongo/default Hermes through the Tunnel, read a fresh local nonce, and returned a spoken result. Azure confirmed closure and 31.4 seconds of usage. Voice has not been deployed to production.
 
 ## What works
 
@@ -13,6 +13,7 @@ The text POC is deployed at **https://rio.hexly.ai**, protected by Cloudflare Ac
 - Streaming replies, tool activity, conversation history, steering, stopping, and single-action approvals.
 - Immersive settings with connection diagnostics and a Tunnel setup guide.
 - Write-only credentials, encrypted storage, and separate human and service authentication.
+- Local voice: saved Azure settings, WebRTC audio, live captions, independent microphone/playback controls, Hermes delegation, approvals, and bounded call lifetimes.
 
 The interface uses warm ivory, teal, glass artwork, locally bundled typography, and restrained motion. Desktop and mobile layouts are tested with Playwright. See the [experience notes](docs/experience.md).
 
@@ -29,7 +30,7 @@ flowchart LR
   T --> C[Cherry Hermes gateway · 8643]
 ```
 
-Rio uses the API adapter inside each existing `hermes gateway run` process. The browser communicates only with Rio. Agent work runs on the selected local gateway, and Hermes retains the conversation history.
+Rio uses the API adapter inside each existing `hermes gateway run` process. Text and agent controls go through Rio. Voice media connects directly to Azure, with a Rio Durable Object coordinating the same session over a private sideband connection. Agent work runs on the selected local gateway, and Hermes retains the task history.
 
 ## Development
 
@@ -49,6 +50,8 @@ bun run dev
 
 Open **http://127.0.0.1:7054**. On the configured development machine, **https://rio.dev.hexly.ai** proxies to the same port through the existing Caddy wildcard certificate. Local D1 state and encryption keys are separate from production.
 
+For voice, open **Settings → Voice**, enter the Azure resource endpoint, GPT-Live deployment name, and API key, then save. Choose a gateway and explicitly start a voice conversation. See [local voice setup and validation](docs/local-voice.md). Saving configuration does not start a call.
+
 If this machine blocks the npm registry, use the temporary package mirror documented in its machine rules. Do not change the committed lockfile to mirror-specific URLs.
 
 ## Verification and deployment
@@ -62,15 +65,16 @@ bun run deploy
 
 Before a first deployment, configure Access, the named Tunnel, D1, the custom domain, and the `ENCRYPTION_KEY` Worker Secret as described in the [deployment guide](docs/poc-plan.md). Development and preview URLs on `workers.dev` are disabled.
 
-Runtime tests use isolated D1, simulated Hermes responses, and signed JWT fixtures. Browser tests also use fixtures and make no paid model calls. The separate [production validation record](docs/validation.md) documents real model and tool execution.
+Runtime tests use isolated D1 and Durable Objects, simulated Azure/Hermes responses, and signed JWT fixtures. Browser voice tests negotiate native WebRTC against a local peer with synthetic audio. Normal tests make no paid model calls. The separate [production validation record](docs/validation.md) documents real text model and tool execution; [local voice evidence](docs/local-voice.md) records the voice acceptance boundary.
 
 `GET /api/live` is a public, non-sensitive Worker liveness check. Gateway readiness is checked separately in Settings. The Mac and its gateway processes must be running for conversations to work.
 
 ## Documentation
 
-- [Architecture and deferred voice design](docs/architecture.md)
+- [Architecture and voice coordination](docs/architecture.md)
 - [Deployment, Tunnel setup, operations, and rollback](docs/poc-plan.md)
-- [Text API contract](docs/api.md)
+- [Text and voice API contract](docs/api.md)
+- [Local Azure voice setup and validation](docs/local-voice.md)
 - [Interface and mobile behavior](docs/experience.md)
 - [Production validation and known limits](docs/validation.md)
 

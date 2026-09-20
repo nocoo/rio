@@ -1,6 +1,6 @@
 # Rio architecture
 
-Research and production validation date: **2026-09-20**. The text POC is deployed and tested against both local gateways. The voice architecture below remains a researched design; no Live session has been created.
+Research and validation date: **2026-09-20**. The text POC is deployed and tested against both local gateways. Azure Foundry voice is implemented and validated locally against Mongo/default; production still runs the text release. See [local voice evidence](local-voice.md) for the actual call and remaining device acceptance.
 
 ## Decisions and evidence
 
@@ -9,7 +9,7 @@ Research and production validation date: **2026-09-20**. The text POC is deploye
 | Can a deployed Worker reach an existing local Hermes agent securely? | Yes. Both profiles completed real file-reading and multi-turn tests through Access and a named Tunnel. See [validation](validation.md). |
 | Which Hermes service is used? | The API Server adapter inside the existing `hermes gateway run` processes, not a new Desktop `hermes serve` process. |
 | How are profiles addressed? | Independent loopback ports, HTTPS hostnames, API keys, Access service tokens, and Rio bindings. One named Tunnel serves this machine. |
-| What ships first? | Text, streaming, history, task controls, settings, and diagnostics. Voice, provider settings, and voice coordination remain deferred. |
+| What is available? | Production text, streaming, history, task controls, settings, and diagnostics. Local development adds saved Azure settings, WebRTC, captions, and a Durable Object voice coordinator. |
 | Which voice API was researched? | GPT-Live 1 (`gpt-live-1`), released on 2026-09-10 according to the OpenAI changelog. Use the Live session protocol, not a GPT-4o Chat Completions endpoint. [O1][O2] |
 | Can Hermes perform delegated work? | Live client delegation allows an application-controlled backend. Hermes Desktop already implements this pattern. [O3][H1–H3] |
 
@@ -51,7 +51,7 @@ Hermes also supports multiplexed `/p/<profile>/...` routing. Rio uses separate o
 
 One named Tunnel can publish several gateways on a machine. Another machine gets its own connector topology and bindings. Do not place distinct machine identities behind interchangeable HA replicas of the same Tunnel: a hostname must resolve to the intended agent, not a random replica.
 
-D1 retains encrypted gateway credentials, conversation mappings, request hashes, pending admission input, and run status/output. Hermes is the primary conversation-history store. Rio fetches the latest 200 raw history records and displays user/assistant text; the conversation list contains the latest 100 entries. This is not a complete history archive or an end-to-end encrypted system.
+D1 retains encrypted gateway/voice credentials, conversation mappings, request hashes, pending admission input, voice-call reservations, and run status/output. Hermes is the primary task-history store. Rio fetches the latest 200 raw history records and displays user/assistant text; the conversation list contains the latest 100 entries. This is not a complete history archive or an end-to-end encrypted system.
 
 ## Text execution and recovery
 
@@ -77,6 +77,8 @@ Hermes SSE payloads use the `event` field, including `message.delta`, `tool.star
 
 Stop is cooperative and initially returns `stopping`; the UI waits for a terminal status. Additional text during a run is an explicit steer operation. Approvals preserve Hermes's precise request ID and accept only `once` or `deny`. No interruption can undo a tool action that already completed. Admission idempotency does not make arbitrary external side effects exactly-once.
 
+Accepted messages and directions are displayed immediately, then reconciled against Hermes history using their positions in the conversation. Delayed history must not erase a newly accepted message, and repeated identical messages remain distinct. The installed Hermes version does not reliably persist mid-run directions as standalone user rows; those local direction bubbles are retained in the current browser session, while the original task and its final result remain recoverable after reload.
+
 ## Security boundaries
 
 The application and gateways have separate Access applications:
@@ -88,15 +90,15 @@ The browser never receives the gateway credentials and never calls a gateway ori
 
 Mutation requests require the application's Origin header, bodies are limited to 32 KiB, and configured gateway addresses must be HTTPS origins without user information or arbitrary paths. There is no user-controlled transparent proxy. Secret inputs clear after saving or closing Settings.
 
-Static assets run through the Worker authentication path. `workers.dev` and preview URLs are disabled. Production has no `LOCAL_DEV` binding; the local bypass accepts only designated development hosts. Security headers restrict embedding, content sources, and device access. The first release disables microphone permission at the application layer.
+Static assets run through the Worker authentication path. `workers.dev` and preview URLs are disabled. Production has no `LOCAL_DEV` binding; the local bypass accepts only designated development hosts. Security headers restrict embedding, content sources, and device access. The local voice build permits microphone access from the application origin after an explicit user gesture.
 
 `GET /api/live` is the only public application endpoint. It returns service/version/revision metadata without checking the gateway or incurring model calls. Gateway diagnostics check health, capabilities, and durable idempotency separately. Application failure logs contain request IDs and error categories, not credentials or full prompts.
 
 Tunnel provides outbound connectivity and transport, not application authorization. Both Hermes listeners stay on loopback and no router ports are opened. Quick Tunnels are unsuitable for this SSE path; the documented Quick Tunnel service does not support SSE. [C1–C5][C8]
 
-## Deferred voice architecture
+## Local Azure voice architecture
 
-The voice design reuses the validated text transport. Desktop's voice protocol and delegation handling are references, while its `hermes serve` JSON-RPC execution path is a different backend and is not copied. [H2][H3][H6]
+Voice reuses the validated text transport. Desktop's voice protocol and delegation handling are references, while its `hermes serve` JSON-RPC execution path is a different backend and is not copied. [H2][H3][H6]
 
 ```mermaid
 sequenceDiagram
@@ -115,39 +117,39 @@ sequenceDiagram
 
 ### Session setup
 
-The browser obtains microphone permission from an explicit gesture, creates an `RTCPeerConnection`, `oai-events` channel, and SDP offer. A protected Rio API validates the user and gateway, then creates `POST {provider}/live/sessions` with `model: gpt-live-1`, `delegation: {type: client}`, a short persona, and `store: false` by default.
+The browser obtains microphone permission from an explicit gesture, creates an `RTCPeerConnection`, `oai-events` channel, and SDP offer. A protected Rio API validates the user and conversation. A native Durable Object creates `POST {Azure resource}/openai/v1/live/sessions` with the configured deployment, `delegation: {type: client}`, speaking instructions, and selected voice. Azure settings are owner-scoped, encrypted, and write-only for the key; saving them never starts a call. Only documented Azure fields are sent.
 
-The server retains the session ID and connects its authenticated sideband at `/live/sessions/{id}/attach`. Keep the microphone track disabled until the coordinator is ready; apply the SDP answer and wait for `session.started`. HTTP session creation already starts the session, so do not send a second `session.start`. [O4][O5]
+The server retains the session ID and attaches at `/openai/v1/live/sessions/{id}/attach`. WebRTC creation accepts the resource key as a bearer credential; sideband uses Azure's `api-key` header. On the tested Foundry resource, reusing bearer-key authentication for the upgrade produced a 302. Rio rejects redirects and never places the key in a connection URL. The microphone stays disabled until the coordinator, data channel, and `session.started` are ready. HTTP creation already starts the session, so no second `session.start` is sent. [O4][O5][A1][A2]
 
 WebRTC media travels between browser and provider. The sideband also reflects audio frames; the Worker cannot be described as never receiving audio. Discard those frames without logging, persistence, or playback, and measure their processing cost. A compatible provider must implement Live session creation, WebRTC SDP, delegation, sideband, and closure; ordinary Chat Completions compatibility is insufficient.
 
 ### Delegation and context
 
-A delegation event has no task text. Collect `session.input_transcript.delta` and `session.output_transcript.delta` with their timestamps, then assemble context around the delegation's `offset_ms`. Late fragments, repeated events, short replies, date corrections, and unfinished speech require explicit tests. Timestamps are not reliable sentence boundaries. [O3]
+A delegation event has no task text. The coordinator collects `session.input_transcript.delta` and `session.output_transcript.delta` with their timestamps, then assembles recent context around the delegation's `offset_ms`. It briefly waits for late fragments and deduplicates both delegation IDs and already-submitted user timestamp ranges. Timestamps are not reliable sentence boundaries. [O3]
 
-Desktop's `delegationPrompt()` combines recent utterances and spoken context. The Gateway Runs API has no Desktop `surface: voice-live` or `voice_context` contract. Rio should keep stable voice-style instructions and include the recent transcript as explicit task input, accepting that this context is recorded in the API session. Do not replace the entire Hermes history or rewrite system instructions on every fragment. [H2][H3][H5]
+Desktop's `delegationPrompt()` combines recent utterances and spoken context. The Gateway Runs API has no Desktop `surface: voice-live` or `voice_context` contract. Rio includes recent transcript context and voice-style instructions in its ordinary Runs `input`. This context is recorded in the Hermes session. The browser history replaces Rio's prompt wrapper with the user-facing utterance. [H2][H3][H5]
 
-Return completed, speakable assistant results through `session.commentary.append` with the original delegation ID. Live may paraphrase them. `session.thinking.append` is for brief task status; it is not a channel for private reasoning or raw sensitive tool output. Each append is limited to 500 tokens in the researched protocol. Segment conservatively for Chinese as well as English; a four-characters-per-token estimate is insufficient. Begin with completed results before considering sentence-level streaming. [O3]
+Completed assistant results return through `session.commentary.append` for the current delegation. Live may paraphrase them. `session.thinking.append` carries brief status, never private reasoning or raw tools. Appends are bounded to 480 UTF-8 bytes, conservatively below the protocol's 500-token limit for Chinese as well as English. Long results explicitly direct the user to full task history. [O3]
 
 ### Coordination, interruptions, and persistence
 
-The voice phase should have one Durable Object per Live session to own sideband events, transcript assembly, delegation deduplication, result delivery, time limits, and closure. It coordinates existing agents rather than introducing another reasoning agent.
+One Durable Object per Live session owns sideband events, transcript assembly, delegation deduplication, result delivery, time limits, and closure. The browser never executes a delegation. D1 enforces one open call per owner and excludes concurrent text admission into its conversation.
 
-Persist ownership, upstream IDs, processed delegations, and task generations. On restart, query existing tasks before doing work. If sideband continuity cannot be established, close and recreate the Live session from confirmed text; do not assume lost events can be replayed.
+Ownership, provider/run IDs, processed delegations, and result-delivery state are persisted before external work. Unknown Hermes admission reuses its fixed request identity. Unknown steering is not automatically repeated, and an unconfirmed correction prevents the earlier result from being announced as current. A coordinator restart closes the existing session; it never automatically creates a new paid call.
 
-Audio interruption and task interruption are separate. Additional information steers a task; cancellation stops it and waits for a terminal status; replacement advances the generation and suppresses stale results. Permit one foreground run per conversation. Ambiguous speech must never grant a permanent tool approval.
+Audio interruption and task interruption are separate. Additional information steers the foreground task. Stop waits for a terminal status. Exact pending approval IDs accept only once or deny; speech never grants permanent permission. Ending voice leaves existing Hermes work available through ordinary run status and history.
 
 An outbound sideband WebSocket prevents Durable Object hibernation and can incur duration charges. It is not an indefinitely free idle connection. [C7]
 
 ### Cost controls and acceptance
 
-The 2026-09-20 research snapshot lists GPT-Live at $0.05/minute, billed by active seconds including silence and tool wait time. A WebRTC session initially accounts for 15 seconds, credited against subsequent runtime rather than added twice. Verify current terms again before implementation. [O2][O4][O6]
+OpenAI's research-time GPT-Live list price was $0.05/minute; this is not a statement of the owner's Azure billing terms. Verify the configured Azure deployment's current pricing separately. Muting and tool wait time do not end a session. [O2][O4][O6]
 
-Text tests and synthetic delegation tests must not create Live sessions. A first voice trial can target 20 active minutes, approximately $1 in Live duration plus Hermes and Cloudflare costs; this is a test budget, not a vendor-side hard cap. Record failed initialization and unconfirmed closure separately.
+Normal tests create no paid sessions. Server alarms cap each call at ten minutes, two minutes without user transcript activity, and 25 seconds without a browser heartbeat. Closing allows 15 seconds for final provider acknowledgment. Scheduling and network delays mean these are application limits, not vendor monetary caps.
 
 Enforce server-side duration and concurrency limits. `session.usage.updated.usage.seconds` is cumulative and must not be summed repeatedly. Wait for `session.closed` when ending a session; otherwise report final usage as unconfirmed. Muting does not stop billing. A long Hermes task may continue after voice ends.
 
-Real voice acceptance must cover physical mobile browsers, audio permissions/autoplay, network reachability to the provider, Chinese corrections, full-duplex interruption, task approval, refresh, network changes, sleep, provider failures, and verified closure. Voice remains deferred despite the text POC passing.
+Real local acceptance verified Azure speech input, a single delegated Hermes file read through the Tunnel, the exact nonce in Azure's output transcript, incoming WebRTC audio, and confirmed 31.4-second closure. Physical mobile browsers, echo/Bluetooth, Chinese corrections, interruption, and network transitions remain separate checks. See [the evidence and limits](local-voice.md).
 
 ## Alternative connectivity
 
@@ -177,6 +179,11 @@ Official pages were retrieved during the 2026-09-20 research. Hermes links are p
 - [H6: Desktop service boundaries](https://github.com/NousResearch/hermes-agent/blob/30de041b011aa3d3830a7ffa05815e2cb2f063be/apps/desktop/src/AGENTS.md)
 - [H7: Live sessions and provider configuration](https://github.com/NousResearch/hermes-agent/blob/30de041b011aa3d3830a7ffa05815e2cb2f063be/tools/voice_live.py)
 - [H8: API authentication, capabilities, and sessions](https://github.com/NousResearch/hermes-agent/blob/30de041b011aa3d3830a7ffa05815e2cb2f063be/gateway/platforms/api_server.py)
+
+### Azure
+
+- [A1: GPT-Live via WebRTC](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/gpt-live-webrtc)
+- [A2: GPT-Live event reference](https://learn.microsoft.com/en-us/azure/foundry/openai/gpt-live-reference)
 
 ### Cloudflare
 

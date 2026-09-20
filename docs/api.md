@@ -1,8 +1,8 @@
-# Rio text API
+# Rio API
 
-All endpoints are same-origin JSON behind Cloudflare Access, except the public GET /api/live liveness endpoint. Mutation requests require an Origin header matching the application origin. Error responses use `{ "error": { "code": "...", "message": "...", "requestId": "..." } }`. Credentials are write-only.
+All endpoints are same-origin JSON behind Cloudflare Access, except the public GET /api/live liveness endpoint. Mutation requests require an Origin header matching the application origin. Error responses include `{ "error": { "code": "...", "message": "..." } }`. The `X-Request-Id` response header identifies the request; route errors also include it in the error body. Credentials are write-only.
 
-Shared TypeScript response types are in `shared/types.ts`.
+Shared TypeScript response types are in `shared/types.ts` and `shared/voice.ts`.
 
 | Request | Body | Response |
 | --- | --- | --- |
@@ -23,4 +23,28 @@ Shared TypeScript response types are in `shared/types.ts`.
 
 Hermes events use the `event` discriminator, including `message.delta`, `tool.started`, `tool.completed`, `approval.request`, `run.completed`, `run.failed`, `run.cancelled`, `run.interrupted`. Render text only from assistant text events, not tool arguments or reasoning. On terminal events or broken streams, refresh run status and conversation history. There is exactly one event subscription per run; reconnect by polling status, never opening a second SSE subscriber or resubmitting the prompt automatically.
 
-The first product is text only. Do not show microphone or GPT-Live configuration. Show real gateway diagnostics, multi-turn history, clear task progress, and an explicit stop action. During a run, additional input is an explicitly labeled steer action. A switch of agent starts a separate conversation and retains the previous one in history.
+During a text run, additional input is an explicitly labeled steer action. A switch of agent starts a separate conversation and retains the previous one in history.
+
+## Voice settings and sessions
+
+These routes are implemented locally; the deployed production version is still text only.
+
+| Request | Body | Response |
+| --- | --- | --- |
+| GET /api/voice/settings | | `{ settings: VoiceSettings or null }` |
+| PUT /api/voice/settings | `{ endpoint, deployment, voice, apiKey }` | `{ settings: VoiceSettings }` |
+| GET /api/voice/sessions/current | | `{ session: VoiceSession or null }` |
+| POST /api/voice/sessions | `{ requestId: UUID, conversationId: UUID, sdp }` | `{ session: VoiceSession, sdp: answer or null }` |
+| GET /api/voice/sessions/:id/status | | `{ session: VoiceSession }` |
+| POST /api/voice/sessions/:id/heartbeat | `{ connected: boolean }` | `{ session: VoiceSession }` |
+| POST /api/voice/sessions/:id/close | `{}` | `{ session: VoiceSession }` |
+
+Settings accept HTTPS Azure resource origins under `openai.azure.com` or `services.ai.azure.com`. A trailing `/openai/v1` is normalized away. Blank keys preserve the saved key only if the endpoint is unchanged. Reads return `hasKey`, never the secret. Configuration reads and writes make no provider request.
+
+An active call owns its conversation's foreground task. Text submission to that conversation returns 409. The server deduplicates voice requests before forwarding them to Hermes. Browser code must not execute `session.delegation.created` events.
+
+Existing `/api/runs/:id/stop`, `/steer`, and `/approval` controls route through the owning voice coordinator during a live call and return `{ session: VoiceSession }`. They use the original task and exact approval request IDs. After voice ends, ordinary run controls and polling remain available. Voice-owned runs reject direct browser SSE subscriptions.
+
+The browser supplies a stable session request ID. Reusing it with a changed SDP or conversation returns 409. Repeating the same request cannot issue another Azure creation POST. A lost creation response must be recovered by status or closed, never automatically replaced with another paid session.
+
+Browser heartbeats run every two seconds. Status reads do not renew the browser lease. Server alarms enforce a 10-minute duration limit, two minutes without user transcript activity, and a 25-second heartbeat deadline. Shutdown allows 15 seconds for `session.closed`; missing final usage remains explicitly unconfirmed. These are application deadlines with alarm/network scheduling delay, not Azure billing caps.

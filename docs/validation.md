@@ -64,7 +64,7 @@ The production human `/api/me` returned 200 after login. Without authentication,
 
 The local application also passed gateway diagnostics through both public Tunnel routes. Its normal HTTPS hostname resolves and works without a hosts-file override.
 
-## Automated checks
+## Automated checks for the deployed text release
 
 | Check | Result and scope |
 | --- | --- |
@@ -76,6 +76,12 @@ The local application also passed gateway diagnostics through both public Tunnel
 
 Runtime fixtures cover JWT rejection, owner isolation, origin/body/URL validation, encryption, profile routing, uncertain/concurrent admission, single-stream claims, polling, and stop/steer/approval forwarding. Browser fixtures cover settings, required credentials, routing, streaming, duplicate-message prevention, and layout. Fixture tests are not counted as evidence of real model execution.
 
+## Local voice and chat follow-up
+
+The 2026-09-20 local build adds Azure Foundry voice and fixes accepted text/direction bubbles disappearing while history is delayed. Current validation passes `bun run check` (nine tests) and twelve desktop/mobile browser cases. Normal test commands still use provider fixtures and make no paid calls.
+
+A separate real Azure → Mongo/default Hermes → spoken-result test passed through `rio.dev.hexly.ai` and `rio-tun-mongo.hexly.ai`. Hermes read a fresh random nonce, Azure's output transcript contained the same value, native WebRTC received audio, and Azure confirmed closure with 31.4 seconds of usage. [Local voice evidence](local-voice.md) records call/run IDs, metrics, the generated microphone source, and remaining physical-device checks. This build has not replaced the deployed text version above.
+
 ## Monitoring
 
 Uptime Kuma monitor **95**, `rio`, is active under **Host: Cloudflare Worker** (39). It checks `https://rio.hexly.ai/api/live` every 60 seconds for `"status":"ok"`, with TLS verification, 200–299 status acceptance, zero redirects, and no notification destinations.
@@ -84,7 +90,7 @@ Three captured heartbeats at 03:26–03:28 UTC returned **Up**, with `200 - OK, 
 
 ## Limits of this acceptance
 
-- No OpenAI Live sessions, microphone interaction, provider configuration, or voice billing was exercised.
+- The production text acceptance did not exercise voice. The separate local voice check uses actual Azure inference with a generated microphone source; it does not establish physical-device behavior.
 - Mobile checks use Chromium viewport/touch emulation. Physical iPhone/Android and Safari behavior remain separate acceptance work.
 - Approval forwarding and owner-isolation attack cases have runtime fixture coverage; no production destructive operation was submitted to obtain an approval prompt.
 - The production connector was not deliberately taken offline for an outage drill.
