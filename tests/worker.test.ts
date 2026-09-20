@@ -11,6 +11,7 @@ const submitted = new Map<string, string>();
 const states = new Map<string, Record<string, unknown>>();
 const calls: { path: string; host: string; body?: Record<string, unknown> }[] = [];
 let uncertainAdmission = false;
+let uncertainSteer = false;
 let streamCount = 0;
 let worker: Miniflare;
 let alice: string;
@@ -78,6 +79,7 @@ beforeAll(async () => {
     }
     const [, , , id, action] = url.pathname.split('/');
     if (action === 'events') { streamCount++; return new RuntimeResponse(`data: ${JSON.stringify({ event: 'message.delta', run_id: id, delta: 'Hello' })}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } }); }
+    if (action === 'steer' && uncertainSteer) { uncertainSteer = false; return new RuntimeResponse('', { status: 503 }); }
     if (action) return RuntimeResponse.json({ accepted: true });
     if (states.has(id)) return RuntimeResponse.json(states.get(id));
     return new RuntimeResponse('Unmocked request', { status: 500 });
@@ -300,6 +302,35 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     expect(voiceCreates).toHaveLength(1);
     expect(submitted.size).toBe(before + 1);
     expect((await data('/api/voice/sessions/current')).session).toBeNull();
+  }, 25_000);
+
+  it('recovers voice admission once and withholds a result after an unconfirmed spoken correction', async () => {
+    const gateway = (await data('/api/gateways')).gateways[0];
+    const conversation = (await data('/api/conversations', { gatewayId: gateway.id })).conversation;
+    const input = { requestId: crypto.randomUUID(), conversationId: conversation.id, sdp: 'v=0\r\ns=uncertain-voice-offer\r\n' };
+    await data('/api/voice/sessions', input);
+    const path = `/api/voice/sessions/${input.requestId}`;
+    const send = (event: Record<string, unknown>) => providerSocket.send(JSON.stringify(event));
+    const before = submitted.size;
+    uncertainAdmission = true;
+    send({ type: 'session.input_transcript.delta', delta: 'Check the Friday schedule.', start_ms: 0, end_ms: 500 });
+    send({ type: 'session.delegation.created', offset_ms: 600, delegation: { id: 'uncertain_admission', target: 'client' } });
+    await expect.poll(async () => !!(await data(`${path}/heartbeat`, { connected: true })).session.run, { timeout: 10_000 }).toBe(true);
+    expect(submitted.size).toBe(before + 1);
+    const hermesId = [...submitted.values()].at(-1)!;
+    uncertainSteer = true;
+    send({ type: 'session.input_transcript.delta', delta: 'Actually, change that to Thursday.', start_ms: 4000, end_ms: 4700 });
+    send({ type: 'session.delegation.created', offset_ms: 4800, delegation: { id: 'uncertain_correction', target: 'client' } });
+    await expect.poll(async () => (await data(`${path}/status`)).session.error, { timeout: 8000 }).toContain('temporarily unavailable');
+    states.set(hermesId, { status: 'completed', output: 'OUTDATED_RESULT_FOR_FRIDAY' });
+    await expect.poll(() => voiceCommands.some(command => command.type === 'session.commentary.append' && command.delegation_id === 'uncertain_correction'), { timeout: 8000 }).toBe(true);
+    const returned = voiceCommands.filter(command => command.type === 'session.commentary.append' && command.delegation_id === 'uncertain_correction').map(command => command.content).join('');
+    expect(returned).toContain('correction was not confirmed');
+    expect(returned).not.toContain('OUTDATED_RESULT_FOR_FRIDAY');
+    expect(calls.filter(call => call.path === `/v1/runs/${hermesId}/steer`)).toHaveLength(1);
+    expect(submitted.size).toBe(before + 1);
+    await data(`${path}/close`, {});
+    await expect.poll(async () => (await data(`${path}/status`)).session.status).toBe('closed');
   }, 25_000);
 
   it('closes a disconnected browser from a durable alarm without creating a replacement session', async () => {

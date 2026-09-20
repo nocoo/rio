@@ -41,7 +41,7 @@ interface StoredSession extends SessionView {
   requestedThroughMs: number;
   closingAt: number | null;
   delegations: Delegation[];
-  task: { runId: string; delegationId: string; delivered: boolean; stopped: boolean } | null;
+  task: { runId: string; delegationId: string; delivered: boolean; stopped: boolean; resultSafe: boolean } | null;
   pendingAppends: string[];
 }
 
@@ -191,11 +191,13 @@ export class VoiceSession extends DurableObject<Env> {
       const s = this.session!;
       if (!s.azureId) return;
       const socket = await attachAzureSession(this.env, s.settings, s.azureId);
+      if (!voiceIsOpen(s.status)) { socket.accept(); socket.close(1000, 'Session already ended'); return; }
       this.sideband = socket;
       socket.addEventListener('message', event => {
         if (typeof event.data !== 'string' || event.data.length > 256_000) return;
         let data: Record<string, unknown>;
         try { data = JSON.parse(event.data); } catch { return; }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return;
         if (data.type === 'session.output_audio.delta' || data.type === 'session.input_audio.append') return;
         this.enqueue(() => this.providerEvent(data));
       });
@@ -304,9 +306,12 @@ export class VoiceSession extends DurableObject<Env> {
           delegation.state = 'applied';
           s.requestedThroughMs = context.userEndMs;
           s.task.delegationId = delegation.id;
+          s.task.resultSafe = false;
           await this.persist();
           const row = await ownedRun(this.env, s.owner, s.task.runId);
           await hermesJson(this.env, gateway, `/v1/runs/${row.hermes_id}/steer`, { method: 'POST', body: { input: delegation.display } });
+          s.task.resultSafe = true;
+          s.error = null;
           this.append('thinking', delegation.id, 'The new spoken context was sent to the current Hermes task. It has not finished yet.');
         } else {
           const { run } = await submitRun(this.env, gateway, { ...conversation, active_run_id: null }, {
@@ -314,8 +319,9 @@ export class VoiceSession extends DurableObject<Env> {
           });
           delegation.state = 'applied';
           s.requestedThroughMs = context.userEndMs;
-          s.task = { runId: run.id, delegationId: delegation.id, delivered: false, stopped: false };
+          s.task = { runId: run.id, delegationId: delegation.id, delivered: false, stopped: false, resultSafe: true };
           s.run = runView(run);
+          s.error = null;
           s.activity = 'Hermes is thinking';
           await this.persist();
           this.append('thinking', delegation.id, 'Hermes received the request and is working on it. No result is available yet.');
@@ -328,7 +334,10 @@ export class VoiceSession extends DurableObject<Env> {
         if (Date.now() - s.lastInputAt < 650) return;
         task.delivered = true;
         await this.persist();
-        if (s.run.status === 'completed' && !task.stopped) {
+        if (!task.resultSafe && !task.stopped) {
+          this.append('commentary', task.delegationId, 'Your correction was not confirmed by Hermes. The earlier task has finished, but its result may not include your change. Review the saved result before taking another action.');
+          s.activity = 'Correction unconfirmed · review the result';
+        } else if (s.run.status === 'completed' && !task.stopped) {
           this.append('commentary', task.delegationId, s.run.output || 'Hermes finished the task without a text response. Ask if the user needs anything else.');
           s.activity = 'Hermes finished';
         } else {
@@ -365,6 +374,7 @@ export class VoiceSession extends DurableObject<Env> {
       if (s.task?.runId !== task.runId || s.status !== 'active') return;
       let event: RunEvent;
       try { event = JSON.parse(message.data); } catch { return; }
+      if (!event || typeof event.event !== 'string') return;
       if (event.event === 'tool.started') {
         const tool = String(event.tool_name || event.tool || event.name || 'a tool').slice(0, 80);
         s.activity = `Using ${tool}`;
@@ -405,7 +415,10 @@ export class VoiceSession extends DurableObject<Env> {
       this.append('thinking', s.task.delegationId, 'The user requested a task stop. Cancellation is not confirmed yet. Do not announce that it has stopped until the backend confirms.');
     } else {
       const steer = parse(steerSchema, input);
+      task.resultSafe = false;
+      await this.persist();
       await hermesJson(this.env, gateway, `/v1/runs/${run.hermes_id}/steer`, { method: 'POST', body: steer });
+      task.resultSafe = true;
       s.activity = 'Direction sent';
       this.append('thinking', s.task.delegationId, `The user added typed context to the current task: ${steer.input.slice(0, 1000)}`);
     }
@@ -434,6 +447,7 @@ export class VoiceSession extends DurableObject<Env> {
     s.reason = reason;
     s.usageFinal = final;
     s.answer = null;
+    s.settings.credentials = '';
     if (!s.azureId && final) s.usageSeconds = 0;
     await this.status(status);
     await this.ctx.storage.deleteAlarm();
