@@ -68,14 +68,16 @@ const saveGateway: Handler<AppEnv> = async c => {
     apiKey: input.apiKey || saved?.apiKey || '',
   };
   if (Object.values(credentials).some(value => !value)) throw new AppError(400, 'CREDENTIALS_REQUIRED', 'Enter the Access client ID, client secret, and Hermes API key.');
+  const connectionChanged = !existing || input.url !== existing.url || input.profile !== existing.profile || input.machine !== existing.machine ||
+    credentials.apiKey !== saved?.apiKey || credentials.accessClientId !== saved.accessClientId || credentials.accessClientSecret !== saved.accessClientSecret;
   const encrypted = await seal(credentials, c.env.ENCRYPTION_KEY, `${owner}:${id}`);
   const now = new Date().toISOString();
   if (existing) {
-    await c.env.DB.prepare("UPDATE gateways SET name = ?, machine = ?, profile = ?, url = ?, credentials = ?, status = 'unverified', verified_at = NULL WHERE id = ? AND owner_id = ?")
-      .bind(input.name, input.machine, input.profile, input.url, encrypted, id, owner).run();
+    await c.env.DB.prepare('UPDATE gateways SET name = ?, machine = ?, profile = ?, url = ?, credentials = ?, voice = ?, prompt = ?, status = ?, verified_at = ? WHERE id = ? AND owner_id = ?')
+      .bind(input.name, input.machine, input.profile, input.url, encrypted, input.voice, input.prompt, connectionChanged ? 'unverified' : existing.status, connectionChanged ? null : existing.verified_at, id, owner).run();
   } else {
-    await c.env.DB.prepare('INSERT INTO gateways (id, owner_id, name, machine, profile, url, credentials, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, owner, input.name, input.machine, input.profile, input.url, encrypted, now).run();
+    await c.env.DB.prepare('INSERT INTO gateways (id, owner_id, name, machine, profile, url, credentials, voice, prompt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, owner, input.name, input.machine, input.profile, input.url, encrypted, input.voice, input.prompt, now).run();
   }
   return c.json({ gateway: gatewayView(await ownedGateway(c.env, owner, id)) }, existing ? 200 : 201);
 };

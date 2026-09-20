@@ -1,3 +1,5 @@
+import type { LiveVoice } from './voice';
+
 export interface Gateway {
   id: string;
   name: string;
@@ -6,6 +8,8 @@ export interface Gateway {
   url: string;
   verifiedAt: string | null;
   status: 'connected' | 'unverified' | 'unavailable';
+  voice: LiveVoice;
+  prompt: string;
 }
 
 export interface GatewayInput {
@@ -16,6 +20,8 @@ export interface GatewayInput {
   accessClientId: string;
   accessClientSecret: string;
   apiKey: string;
+  voice: LiveVoice;
+  prompt: string;
 }
 
 export interface Conversation {

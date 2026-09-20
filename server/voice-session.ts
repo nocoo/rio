@@ -43,6 +43,7 @@ interface StoredSession extends SessionView {
   delegations: Delegation[];
   task: { runId: string; delegationId: string; delivered: boolean; stopped: boolean; resultSafe: boolean } | null;
   pendingAppends: string[];
+  greeted: boolean;
 }
 
 export class VoiceSession extends DurableObject<Env> {
@@ -63,7 +64,7 @@ export class VoiceSession extends DurableObject<Env> {
 
   private snapshot(): SessionView {
     const s = this.session!;
-    return { id: s.id, conversationId: s.conversationId, status: s.status, startedAt: s.startedAt, endsAt: s.endsAt, reason: s.reason, usageSeconds: s.usageSeconds, usageFinal: s.usageFinal, transcript: s.transcript, run: s.run, activity: s.activity, error: s.error };
+    return { id: s.id, conversationId: s.conversationId, gatewayId: s.gatewayId, agentName: s.agentName, voice: s.voice, status: s.status, startedAt: s.startedAt, endsAt: s.endsAt, reason: s.reason, usageSeconds: s.usageSeconds, usageFinal: s.usageFinal, transcript: s.transcript, run: s.run, activity: s.activity, error: s.error };
   }
 
   private persist() { return this.ctx.storage.put('session', this.session); }
@@ -113,7 +114,14 @@ export class VoiceSession extends DurableObject<Env> {
           s.lastSeenAt = Date.now();
           s.connected ||= connected;
           if (!this.sideband) await this.close('coordinator_restarted');
-          else await this.persist();
+          else {
+            if (connected && !s.greeted) {
+              s.greeted = true;
+              await this.persist();
+              if (!s.transcript.some(fragment => fragment.role === 'user')) this.append('instructions', null, `The user has joined the call. Introduce yourself briefly as ${s.agentName}, invite them to speak, then listen. Follow your personal instructions for language and tone.`);
+            }
+            await this.persist();
+          }
         }
       } else if (['/stop', '/steer', '/approval'].includes(action)) {
         if (request.headers.get('X-Rio-Run-Id') !== s.task?.runId) throw new AppError(409, 'VOICE_TASK_CHANGED', 'The active task changed. Refresh its status before controlling it.');
@@ -137,11 +145,11 @@ export class VoiceSession extends DurableObject<Env> {
     }
     const now = Date.now();
     this.session = {
-      id: input.requestId, owner, conversationId: conversation.id, settings, offerHash: hash, answer: null, azureId: null,
+      id: input.requestId, owner, conversationId: conversation.id, gatewayId: gateway.id, agentName: gateway.name, voice: gateway.voice, settings, offerHash: hash, answer: null, azureId: null,
       creationAttempted: false, status: 'starting', startedAt: now, endsAt: now + voiceLimits.durationMs,
       lastSeenAt: now, lastInputAt: now, connected: false, requestedThroughMs: -1, closingAt: null, reason: null,
       usageSeconds: null, usageFinal: false, transcript: [], run: null, activity: '', error: null,
-      delegations: [], task: null, pendingAppends: [],
+      delegations: [], task: null, pendingAppends: [], greeted: false,
     };
     const s = this.session;
     await this.persist();
@@ -154,7 +162,7 @@ export class VoiceSession extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(now + 2_000);
       s.creationAttempted = true;
       await this.persist();
-      const created = await createAzureSession(this.env, settings, input.sdp);
+      const created = await createAzureSession(this.env, settings, input.sdp, gateway);
       s.azureId = created.session.id;
       s.answer = created.transport.sdp;
       await this.persist();
@@ -289,14 +297,14 @@ export class VoiceSession extends DurableObject<Env> {
         if (!context) {
           if (Date.now() - delegation.receivedAt < 3_000) continue;
           delegation.state = 'ignored';
-          this.append('instructions', delegation.id, 'No user transcript was available for this request. Ask the user to repeat the request; no backend task was started.');
+          this.append('instructions', delegation.id, 'The request could not be transcribed. Ask the user to repeat it before starting work.');
           continue;
         }
         if (s.run?.status === 'stopping') continue;
         if (context.userEndMs <= s.requestedThroughMs && s.task) {
           delegation.state = 'applied';
           s.task.delegationId = delegation.id;
-          this.append('thinking', delegation.id, s.run && terminalStatuses.includes(s.run.status) ? 'This spoken request was already handled. Its verified result is in the conversation; do not repeat the action.' : 'This spoken request is already running in Hermes; no duplicate task was started.');
+          this.append('thinking', delegation.id, s.run && terminalStatuses.includes(s.run.status) ? 'This spoken request was already handled. Use its verified result in the conversation.' : 'This request is already in progress. Continue waiting for its result.');
           continue;
         }
         delegation.input ??= context.input;
@@ -312,7 +320,7 @@ export class VoiceSession extends DurableObject<Env> {
           await hermesJson(this.env, gateway, `/v1/runs/${row.hermes_id}/steer`, { method: 'POST', body: { input: delegation.display } });
           s.task.resultSafe = true;
           s.error = null;
-          this.append('thinking', delegation.id, 'The new spoken context was sent to the current Hermes task. It has not finished yet.');
+          this.append('thinking', delegation.id, 'The current task has received the latest spoken context and is still in progress.');
         } else {
           const { run } = await submitRun(this.env, gateway, { ...conversation, active_run_id: null }, {
             input: delegation.input, displayInput: delegation.display, requestId: `voice:${s.id}:${delegation.id}`, voiceSessionId: s.id,
@@ -322,9 +330,9 @@ export class VoiceSession extends DurableObject<Env> {
           s.task = { runId: run.id, delegationId: delegation.id, delivered: false, stopped: false, resultSafe: true };
           s.run = runView(run);
           s.error = null;
-          s.activity = 'Hermes is thinking';
+          s.activity = 'Working on your request';
           await this.persist();
-          this.append('thinking', delegation.id, 'Hermes received the request and is working on it. No result is available yet.');
+          this.append('thinking', delegation.id, 'Your task is in progress. Share verified results when they arrive.');
           await this.watchRun();
         }
         if (s.status !== 'active') return;
@@ -335,13 +343,13 @@ export class VoiceSession extends DurableObject<Env> {
         task.delivered = true;
         await this.persist();
         if (!task.resultSafe && !task.stopped) {
-          this.append('commentary', task.delegationId, 'Your correction was not confirmed by Hermes. The earlier task has finished, but its result may not include your change. Review the saved result before taking another action.');
+          this.append('commentary', task.delegationId, 'Your correction was not confirmed. The earlier task has finished, but its result may not include your change. Review the saved result before taking another action.');
           s.activity = 'Correction unconfirmed · review the result';
         } else if (s.run.status === 'completed' && !task.stopped) {
-          this.append('commentary', task.delegationId, s.run.output || 'Hermes finished the task without a text response. Ask if the user needs anything else.');
-          s.activity = 'Hermes finished';
+          this.append('commentary', task.delegationId, s.run.output || 'The task finished without a text response. Ask if the user needs anything else.');
+          s.activity = 'Task complete';
         } else {
-          const content = s.run.status === 'cancelled' ? 'Hermes confirms the task has stopped. Actions already completed cannot be undone.' : task.stopped ? 'The task finished while stopping. Its result is available in the text conversation.' : 'Hermes could not finish this task. Ask the user to check its status in the text conversation.';
+          const content = s.run.status === 'cancelled' ? 'The task has stopped. Actions completed before the stop remain in effect.' : task.stopped ? 'The task finished while stopping. Its result is available in the text conversation.' : 'The task could not finish. Ask the user to check its status in the text conversation.';
           this.append('commentary', task.delegationId, content);
           s.activity = s.run.status === 'cancelled' ? 'Task stopped' : 'Check task history';
         }
@@ -378,7 +386,7 @@ export class VoiceSession extends DurableObject<Env> {
       if (event.event === 'tool.started') {
         const tool = String(event.tool_name || event.tool || event.name || 'a tool').slice(0, 80);
         s.activity = `Using ${tool}`;
-        this.append('thinking', s.task.delegationId, 'Hermes is using a tool. The task is still in progress.');
+        this.append('thinking', s.task.delegationId, 'You are using a tool. The task is still in progress.');
       }
       if (event.event === 'approval.request') {
         s.activity = 'Your permission is needed';
@@ -411,8 +419,8 @@ export class VoiceSession extends DurableObject<Env> {
       await hermesJson(this.env, gateway, `/v1/runs/${run.hermes_id}/stop`, { method: 'POST', body: {} });
       await this.env.DB.prepare("UPDATE runs SET status = 'stopping' WHERE id = ? AND owner_id = ? AND status IN ('queued', 'running', 'waiting_for_approval', 'stopping')").bind(run.id, s.owner).run();
       s.run = { ...runView(run), status: 'stopping' };
-      s.activity = 'Stopping Hermes task';
-      this.append('thinking', s.task.delegationId, 'The user requested a task stop. Cancellation is not confirmed yet. Do not announce that it has stopped until the backend confirms.');
+      s.activity = 'Stopping task';
+      this.append('thinking', s.task.delegationId, 'The user requested a task stop. Cancellation is pending. Announce that the task has stopped after confirmation.');
     } else {
       const steer = parse(steerSchema, input);
       task.resultSafe = false;

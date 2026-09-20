@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AppError } from './errors';
 import { liveInstructions } from './voice-context';
 import { voiceCredentials, type VoiceSettingsRow } from './voice-settings';
+import type { GatewayRow } from './models';
 
 function providerError(status: number, control = false): AppError {
   if (status === 401 || status === 403) return new AppError(502, 'AZURE_AUTH_REJECTED', 'Azure rejected the credential or this resource cannot use GPT-Live. Check Voice settings and model access.');
@@ -10,13 +11,13 @@ function providerError(status: number, control = false): AppError {
   return new AppError(502, 'AZURE_REQUEST_REJECTED', control ? `Azure could not attach the voice control connection (HTTP ${status}). Check the resource API key in Voice settings.` : `Azure could not start the voice connection (HTTP ${status}). Check the deployment and supported voice.`);
 }
 
-export async function createAzureSession(env: Env, settings: VoiceSettingsRow, sdp: string) {
+export async function createAzureSession(env: Env, settings: VoiceSettingsRow, sdp: string, gateway: Pick<GatewayRow, 'name' | 'voice' | 'prompt'>) {
   const { apiKey } = await voiceCredentials(env, settings);
   let response: Response;
   try {
     response = await fetch(`${settings.endpoint}/openai/v1/live/sessions`, {
       method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session: { model: settings.deployment, instructions: liveInstructions, audio: { output: { voice: settings.voice } }, delegation: { type: 'client' } }, transport: { type: 'webrtc', sdp } }),
+      body: JSON.stringify({ session: { model: settings.deployment, instructions: liveInstructions(gateway), audio: { output: { voice: gateway.voice } }, delegation: { type: 'client' } }, transport: { type: 'webrtc', sdp } }),
       redirect: 'manual', signal: AbortSignal.timeout(25_000),
     });
   } catch { throw new AppError(503, 'AZURE_START_UNCONFIRMED', 'Azure did not confirm session creation. This request will not be repeated automatically. Final voice usage is unconfirmed.'); }

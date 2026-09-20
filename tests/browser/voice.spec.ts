@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
 import type { Conversation, Gateway } from '../../shared/types';
-import type { VoiceSession, VoiceSettings } from '../../shared/voice';
+import { defaultAgentPrompt, type VoiceSession, type VoiceSettings } from '../../shared/voice';
 
-const gateway: Gateway = { id: 'f593b643-4a6b-4dd7-a1b8-1d8b98b90b1a', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected' };
-const configuration: VoiceSettings = { endpoint: 'https://fixture.openai.azure.com', deployment: 'gpt-live-1', voice: 'marin', hasKey: true, updatedAt: new Date().toISOString() };
+const gateway: Gateway = { id: 'f593b643-4a6b-4dd7-a1b8-1d8b98b90b1a', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt };
+const configuration: VoiceSettings = { endpoint: 'https://fixture.openai.azure.com', deployment: 'gpt-live-1', hasKey: true, updatedAt: new Date().toISOString() };
 
 test('carries browser audio over WebRTC, shows captions, and releases the microphone on hangup', async ({ page }, testInfo) => {
   let conversation: Conversation | null = null;
@@ -45,7 +45,7 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
       const input = request.postDataJSON();
       expect(input.conversationId).toBe(conversation!.id);
       expect(input.sdp).toContain('m=audio');
-      session = { id: input.requestId, conversationId: conversation!.id, status: 'active', startedAt: Date.now(), endsAt: Date.now() + 600_000, reason: null, usageSeconds: null, usageFinal: false, transcript: [], run: null, activity: '', error: null };
+      session = { id: input.requestId, conversationId: conversation!.id, gatewayId: gateway.id, agentName: gateway.name, voice: gateway.voice, status: 'active', startedAt: Date.now(), endsAt: Date.now() + 600_000, reason: null, usageSeconds: null, usageFinal: false, transcript: [], run: null, activity: '', error: null };
       const sdp = await page.evaluate(async offer => {
         const peer = new RTCPeerConnection();
         const context = new AudioContext();
@@ -63,7 +63,7 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
             (window as any).__rioFixturePeer.microphoneHeldUntilStart = (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => !track.enabled);
             channel.send(JSON.stringify({ type: 'session.started', session: { id: 'fixture-session', status: 'active' } }));
             channel.send(JSON.stringify({ type: 'session.input_transcript.delta', delta: 'Could you read the note on my Mac?', start_ms: 100, end_ms: 1000 }));
-            channel.send(JSON.stringify({ type: 'session.output_transcript.delta', delta: 'Of course. Let me check with Hermes.', start_ms: 1100, end_ms: 1800 }));
+            channel.send(JSON.stringify({ type: 'session.output_transcript.delta', delta: 'Of course. Let me check.', start_ms: 1100, end_ms: 1800 }));
             channel.send(JSON.stringify({ type: 'session.delegation.created', offset_ms: 1900, delegation: { id: 'browser-must-not-execute', target: 'client' } }));
           };
         };
@@ -88,7 +88,7 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
       approvals++;
       expect(request.postDataJSON()).toEqual({ requestId: 'approve-note', choice: 'once' });
       session!.run = { id: session!.run!.id, conversationId: conversation!.id, status: 'completed', output: 'The note says: take a little time to think.' };
-      session!.activity = 'Hermes finished';
+      session!.activity = 'Task complete';
       return json({ session });
     }
     unexpected.push(path);
@@ -104,7 +104,7 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
   expect(await page.evaluate(() => (window as any).__rioFixturePeer.microphoneHeldUntilStart)).toBe(true);
   expect(await page.evaluate(() => (window as any).__rioCapturedTracks.every((track: MediaStreamTrack) => track.enabled))).toBe(true);
   await expect(page.getByText('Could you read the note on my Mac?', { exact: true })).toBeVisible();
-  await expect(page.getByText('Of course. Let me check with Hermes.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Of course. Let me check.', { exact: true })).toBeVisible();
   await expect(page.getByText('Speaking', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Mute microphone', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Unmute microphone', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -118,7 +118,7 @@ test('carries browser audio over WebRTC, shows captions, and releases the microp
   session!.run = { id: crypto.randomUUID(), conversationId: conversation!.id, status: 'waiting_for_approval', approval: { event: 'approval.request', run_id: 'run_fixture', request_id: 'approve-note', description: 'Read the selected local note.', command: 'cat note.txt' } };
   await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Allow once', exact: true }).click();
-  await expect(page.getByText('Hermes finished', { exact: true })).toBeVisible();
+  await expect(page.getByText('Task complete', { exact: true })).toBeVisible();
   await page.screenshot({ path: `.dream-loop/voice-active-${testInfo.project.name}.png`, animations: 'disabled' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await page.getByRole('button', { name: 'End call', exact: true }).click();

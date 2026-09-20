@@ -3,6 +3,7 @@ import type { Conversation, Gateway, Run, RunStatus } from '../shared/types';
 export interface GatewayRow {
   id: string; owner_id: string; name: string; machine: string; profile: string;
   url: string; credentials: string; status: Gateway['status']; verified_at: string | null; created_at: string;
+  voice: Gateway['voice']; prompt: string;
 }
 
 export interface ConversationRow {
@@ -22,7 +23,7 @@ export const terminalStatuses = ['completed', 'failed', 'cancelled', 'interrupte
 export const conversationSelect = `SELECT c.*, (SELECT id FROM runs WHERE conversation_id = c.id AND status IN ('queued', 'running', 'waiting_for_approval', 'stopping') LIMIT 1) AS active_run_id FROM conversations c`;
 
 export function gatewayView(row: GatewayRow): Gateway {
-  return { id: row.id, name: row.name, machine: row.machine, profile: row.profile, url: row.url, verifiedAt: row.verified_at, status: row.status };
+  return { id: row.id, name: row.name, machine: row.machine, profile: row.profile, url: row.url, verifiedAt: row.verified_at, status: row.status, voice: row.voice, prompt: row.prompt };
 }
 
 export function conversationView(row: ConversationRow): Conversation {

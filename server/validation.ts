@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AppError } from './errors';
+import { liveVoices } from '../shared/voice';
 
 export const idSchema = z.string().uuid();
 export const gatewaySchema = z.object({
@@ -19,6 +20,8 @@ export const gatewaySchema = z.object({
   accessClientId: z.string().trim().max(512),
   accessClientSecret: z.string().trim().max(2048),
   apiKey: z.string().trim().max(2048),
+  voice: z.enum(liveVoices),
+  prompt: z.string().trim().max(4000),
 }).strict();
 
 export const conversationSchema = z.object({ gatewayId: idSchema, title: z.string().trim().min(1).max(100).optional() }).strict();

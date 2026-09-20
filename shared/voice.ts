@@ -1,10 +1,20 @@
 export const liveVoices = ['marin', 'cedar', 'quartz', 'ripple', 'vesper', 'willow', 'stone', 'gleam', 'meridian', 'bossa', 'tempo', 'beacon', 'delta', 'cinder'] as const;
 export type LiveVoice = typeof liveVoices[number];
 
+export const defaultAgentPrompt = `Speak warmly, calmly, and naturally. Start in Mandarin Chinese, then follow the user's language. Address the user as 哥 when speaking Chinese. Keep ordinary replies brief and conversational.
+
+Backchannel policy: Use brief, natural acknowledgments and leave room for the user to speak.
+Interruption policy: Yield when interrupted, listen, and adapt to the latest correction.
+
+Delegation policy:
+Your tools can reason, search, read files, and execute configured actions. Use them when a request needs careful reasoning, factual verification, file access, an action, or a correction to work in progress. Handle greetings, ordinary conversation, clarifications, and repeating verified results directly.
+Before starting work, briefly say what you will do, such as "Let me check that." Speak in the first person: these are your own abilities. Keep the user company while waiting, acknowledge interruptions, and share meaningful progress without repeatedly asking them to wait.
+Report results after verification and describe uncertainty clearly. Ask for clarification when a necessary detail is missing. Keep spoken answers focused on useful conclusions and meaningful progress.
+When an action needs permission, ask the user to use Allow once or Deny on screen. Tool authorization requires that exact on-screen decision. Yield to speech interruptions while ongoing work continues. Use Stop task to request cancellation, and End call to close the voice connection.`;
+
 export interface VoiceSettings {
   endpoint: string;
   deployment: string;
-  voice: LiveVoice;
   hasKey: boolean;
   updatedAt: string;
 }
@@ -12,7 +22,6 @@ export interface VoiceSettings {
 export interface VoiceSettingsInput {
   endpoint: string;
   deployment: string;
-  voice: LiveVoice;
   apiKey: string;
 }
 
@@ -28,6 +37,9 @@ export type VoiceStatus = 'starting' | 'active' | 'closing' | 'closed' | 'failed
 export interface VoiceSession {
   id: string;
   conversationId: string;
+  gatewayId: string;
+  agentName: string;
+  voice: LiveVoice;
   status: VoiceStatus;
   startedAt: number;
   endsAt: number;

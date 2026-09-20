@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
-import type { VoiceSettings } from '../../shared/voice';
+import { defaultAgentPrompt, type VoiceSettings } from '../../shared/voice';
 import type { Message } from '../../shared/types';
 
 const gateways = [
-  { id: 'mongo', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected' },
-  { id: 'cherry', name: 'Cherry', machine: 'MacBook Pro', profile: 'cherry', url: 'https://rio-tun-cherry.hexly.ai', verifiedAt: null, status: 'connected' },
+  { id: 'mongo', name: 'Mongo', machine: 'MacBook Pro', profile: 'default', url: 'https://rio-tun-mongo.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt },
+  { id: 'cherry', name: 'Cherry', machine: 'MacBook Pro', profile: 'cherry', url: 'https://rio-tun-cherry.hexly.ai', verifiedAt: null, status: 'connected', voice: 'marin', prompt: defaultAgentPrompt },
 ];
 
 test('saves Azure settings, clears the key, and restores the saved configuration', async ({ page }) => {
@@ -19,7 +19,7 @@ test('saves Azure settings, clears the key, and restores the saved configuration
       if (request.method() === 'PUT') {
         const input = request.postDataJSON();
         expect(input.apiKey).toBe('fixture-azure-key');
-        settings = { endpoint: input.endpoint, deployment: input.deployment, voice: input.voice, hasKey: true, updatedAt: new Date().toISOString() };
+        settings = { endpoint: input.endpoint, deployment: input.deployment, hasKey: true, updatedAt: new Date().toISOString() };
       }
       return route.fulfill({ json: { settings } });
     }
@@ -33,8 +33,6 @@ test('saves Azure settings, clears the key, and restores the saved configuration
   await page.getByLabel('Azure endpoint', { exact: true }).fill('https://rio-test.openai.azure.com');
   await page.getByLabel('Deployment name', { exact: true }).fill('my-live-deployment');
   await page.getByLabel('API key', { exact: true }).fill('fixture-azure-key');
-  await page.getByRole('button', { name: 'Voice', exact: true }).last().click();
-  await page.getByRole('menuitem').filter({ hasText: /^cedar$/ }).click();
   await page.getByRole('button', { name: 'Save voice settings', exact: true }).click();
   await expect(page.getByText('Saved. Your next conversation will use these settings.')).toBeVisible();
   await expect(page.getByLabel('API key Saved securely')).toHaveValue('');

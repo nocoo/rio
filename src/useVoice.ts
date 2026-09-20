@@ -94,7 +94,7 @@ export function useVoice(open: boolean, prepare: () => Promise<Conversation>, on
     try {
       const m = media.current;
       const heartbeat = m?.id === id && !['closing', 'ended'].includes(currentPhase.current);
-      const result = await api<{ session: VoiceSession }>(`/voice/sessions/${id}/${heartbeat ? 'heartbeat' : 'status'}`, heartbeat ? { connected: m.peer.connectionState === 'connected' } : undefined, 'POST', AbortSignal.timeout(8_000));
+      const result = await api<{ session: VoiceSession }>(`/voice/sessions/${id}/${heartbeat ? 'heartbeat' : 'status'}`, heartbeat ? { connected: m.started && m.peer.connectionState === 'connected' && m.channel.readyState === 'open' } : undefined, 'POST', AbortSignal.timeout(8_000));
       if (pollingId.current !== id) return;
       pollFailures.current = 0;
       applySession(result.session);

@@ -4,9 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import { Miniflare, Response as RuntimeResponse, WebSocketPair as RuntimeWebSocketPair, convertV4MiniflareOptions, type V4FetchHandler } from 'miniflare';
 import { version } from '../package.json';
+import { defaultAgentPrompt } from '../shared/voice';
 
 const origin = 'https://rio.example.com';
 const audience = 'rio-test-audience';
+const agentDefaults = { voice: 'marin', prompt: defaultAgentPrompt };
 const credentials = { accessClientId: 'test-client', accessClientSecret: 'test-access-secret', apiKey: 'test-hermes-secret' };
 const submitted = new Map<string, string>();
 const states = new Map<string, Record<string, unknown>>();
@@ -123,7 +125,7 @@ async function data(path: string, body?: unknown, token = alice) {
 describe('protected Worker with isolated D1 and simulated Hermes', () => {
   it('saves owner-scoped Azure settings without exposing keys or making a paid call', async () => {
     expect((await data('/api/voice/settings')).settings).toBeNull();
-    const input = { endpoint: 'https://rio-voice.openai.azure.com/openai/v1/', deployment: 'gpt-live-1', voice: 'marin', apiKey: 'test-azure-private-key' };
+    const input = { endpoint: 'https://rio-voice.openai.azure.com/openai/v1/', deployment: 'gpt-live-1', apiKey: 'test-azure-private-key' };
     const previous = calls.length;
     const save = (body: unknown, token = alice) => request('/api/voice/settings', { body, method: 'PUT', token });
     expect((await save({ ...input, apiKey: '' })).status).toBe(400);
@@ -133,13 +135,13 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     const response = await save(input);
     expect(response.status).toBe(200);
     const settings = (await response.json() as { settings: Record<string, unknown> }).settings;
-    expect(settings).toMatchObject({ endpoint: 'https://rio-voice.openai.azure.com', deployment: 'gpt-live-1', voice: 'marin', hasKey: true });
+    expect(settings).toMatchObject({ endpoint: 'https://rio-voice.openai.azure.com', deployment: 'gpt-live-1', hasKey: true });
     expect(JSON.stringify(settings)).not.toContain(input.apiKey);
     expect((await data('/api/voice/settings', undefined, bob)).settings).toBeNull();
     const db = await worker.getD1Database('DB');
     const stored = await db.prepare('SELECT credentials FROM voice_settings WHERE owner_id = ?').bind('alice').first<{ credentials: string }>();
     expect(stored!.credentials).not.toContain(input.apiKey);
-    expect((await save({ ...input, apiKey: '', voice: 'cedar' })).status).toBe(200);
+    expect((await save({ ...input, apiKey: '' })).status).toBe(200);
     expect((await db.prepare('SELECT credentials FROM voice_settings WHERE owner_id = ?').bind('alice').first<{ credentials: string }>())!.credentials).toBe(stored!.credentials);
     expect((await save({ ...input, apiKey: '', endpoint: 'https://another.openai.azure.com' })).status).toBe(400);
     expect((await save(input, bob)).status).toBe(200);
@@ -163,13 +165,13 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     expect((await request('/api/gateways', { body: { extra: 'x'.repeat(33_000) } })).status).toBe(413);
     expect((await request('/', {})).status).toBe(200);
     for (const url of ['http://mongo.example.com', 'https://127.0.0.1', 'https://private.local', 'https://user:password@mongo.example.com', 'https://mongo.example.com/path']) {
-      expect((await request('/api/gateways', { body: { name: 'Mongo', machine: 'Mac', profile: 'default', url, ...credentials } })).status).toBe(400);
+      expect((await request('/api/gateways', { body: { name: 'Mongo', machine: 'Mac', profile: 'default', url, ...agentDefaults, ...credentials } })).status).toBe(400);
     }
   });
 
   it('isolates owners, encrypts credentials, and routes the two profiles explicitly', async () => {
-    const mongo = (await data('/api/gateways', { name: 'Mongo', machine: 'Mac', profile: 'default', url: 'https://mongo.example.com', ...credentials })).gateway;
-    const cherry = (await data('/api/gateways', { name: 'Cherry', machine: 'Mac', profile: 'cherry', url: 'https://cherry.example.com', ...credentials })).gateway;
+    const mongo = (await data('/api/gateways', { name: 'Mongo', machine: 'Mac', profile: 'default', url: 'https://mongo.example.com', ...agentDefaults, ...credentials })).gateway;
+    const cherry = (await data('/api/gateways', { name: 'Cherry', machine: 'Mac', profile: 'cherry', url: 'https://cherry.example.com', ...agentDefaults, voice: 'cedar', prompt: 'Speak in short, friendly sentences.', ...credentials })).gateway;
     const listed = await data('/api/gateways');
     expect(listed.gateways).toHaveLength(2);
     for (const secret of Object.values(credentials)) expect(JSON.stringify(listed)).not.toContain(secret);
@@ -181,6 +183,12 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     expect((await request(`/api/gateways/${mongo.id}/test`, { body: {}, token: bob })).status).toBe(404);
     expect(calls).toHaveLength(previous);
     expect((await data(`/api/gateways/${mongo.id}/test`, {})).diagnostic.status).toBe('connected');
+    const persona = { name: 'Mongo', machine: 'Mac', profile: 'default', url: mongo.url, voice: 'willow', prompt: 'Ask thoughtful follow-up questions.', accessClientId: '', accessClientSecret: '', apiKey: '' };
+    expect((await request(`/api/gateways/${mongo.id}`, { method: 'PUT', body: persona, token: bob })).status).toBe(404);
+    const updated = await request(`/api/gateways/${mongo.id}`, { method: 'PUT', body: persona });
+    expect(updated.status).toBe(200);
+    expect((await updated.json() as { gateway: Record<string, unknown> }).gateway).toMatchObject({ id: mongo.id, name: persona.name, voice: persona.voice, prompt: persona.prompt, status: 'connected' });
+    expect((await data('/api/gateways')).gateways.find((item: { id: string }) => item.id === mongo.id)).toMatchObject({ voice: persona.voice, prompt: persona.prompt });
     for (const gateway of [mongo, cherry]) {
       const conversation = (await data('/api/conversations', { gatewayId: gateway.id })).conversation;
       expect(calls.at(-1)!.host).toBe(new URL(gateway.url).hostname);
@@ -246,10 +254,10 @@ describe('protected Worker with isolated D1 and simulated Hermes', () => {
     const input = { requestId: crypto.randomUUID(), conversationId: conversation.id, sdp: 'v=0\r\ns=fixture-offer\r\n' };
     const [start, replay] = await Promise.all([data('/api/voice/sessions', input), data('/api/voice/sessions', input)]);
     const path = `/api/voice/sessions/${input.requestId}`;
-    expect(start.session.status).toBe('active');
+    expect(start.session).toMatchObject({ status: 'active', gatewayId: gateway.id, agentName: 'Cherry', voice: 'cedar' });
     expect(replay.session.id).toBe(start.session.id);
     expect(voiceCreates).toHaveLength(1);
-    expect(voiceCreates[0].session).toMatchObject({ model: 'gpt-live-1', delegation: { type: 'client' } });
+    expect(voiceCreates[0].session).toMatchObject({ model: 'gpt-live-1', instructions: 'You are Cherry.\n\nSpeak in short, friendly sentences.', audio: { output: { voice: 'cedar' } }, delegation: { type: 'client' } });
     expect(JSON.stringify(start)).not.toContain('test-azure-private-key');
     expect(JSON.stringify(start)).not.toContain('sess_test_');
     expect((await request('/api/voice/sessions', { body: { ...input, sdp: 'v=0\r\ns=changed-fixture\r\n' } })).status).toBe(409);

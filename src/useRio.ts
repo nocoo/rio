@@ -7,7 +7,9 @@ const active = (run: Run | null) => !!run && ['queued', 'running', 'waiting_for_
 interface PendingSend { conversationId: string; input: string; requestId: string; afterId: string | null }
 export function useRio() {
   const [gateways, setGateways] = useState<Gateway[]>([]);
-  const [gatewayId, setGatewayId] = useState('');
+  const [gatewayId, setGatewayId] = useState(() => {
+    try { return localStorage.getItem('rio.gateway-id') || ''; } catch { return ''; }
+  });
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -30,8 +32,11 @@ export function useRio() {
   const refresh = useCallback(async () => {
     const [g, c] = await Promise.all([api<{ gateways: Gateway[] }>('/gateways'), api<{ conversations: Conversation[] }>('/conversations')]);
     setGateways(g.gateways); setConversations(c.conversations);
-    setGatewayId(id => id || g.gateways[0]?.id || '');
+    setGatewayId(id => g.gateways.some(gateway => gateway.id === id) ? id : g.gateways[0]?.id || '');
   }, []);
+  useEffect(() => {
+    try { if (gateways.some(gateway => gateway.id === gatewayId)) localStorage.setItem('rio.gateway-id', gatewayId); } catch {}
+  }, [gatewayId, gateways]);
   useEffect(() => { void refresh().catch(e => setError(String(e.message))).finally(() => setLoading(false)); }, [refresh]);
   const loadMessages = useCallback(async (id: string, version = revision.current) => {
     const load = ++messageLoad.current;
