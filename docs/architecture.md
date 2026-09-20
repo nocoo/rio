@@ -1,6 +1,6 @@
 # Rio architecture
 
-Research and validation date: **2026-09-20**. The text POC is deployed and tested against both local gateways. Azure Foundry voice is implemented and validated locally against Mongo/default; production still runs the text release. See [local voice evidence](local-voice.md) for the actual call and remaining device acceptance.
+Research and validation date: **2026-09-20**. Production includes Azure Foundry voice and secondary text conversations. Mongo/default and Cherry passed real local voice delegation; both also passed production text routing. See [voice evidence](local-voice.md) and [production validation](validation.md) for the acceptance boundaries.
 
 ## Decisions and evidence
 
@@ -9,7 +9,7 @@ Research and validation date: **2026-09-20**. The text POC is deployed and teste
 | Can a deployed Worker reach an existing local Hermes agent securely? | Yes. Both profiles completed real file-reading and multi-turn tests through Access and a named Tunnel. See [validation](validation.md). |
 | Which Hermes service is used? | The API Server adapter inside the existing `hermes gateway run` processes, not a new Desktop `hermes serve` process. |
 | How are profiles addressed? | Independent loopback ports, HTTPS hostnames, API keys, Access service tokens, and Rio bindings. One named Tunnel serves this machine. |
-| What is available? | Production text, streaming, history, task controls, settings, and diagnostics. Local development adds saved Azure settings, WebRTC, captions, and a Durable Object voice coordinator. |
+| What is available? | Production voice, native WebRTC, captions, per-agent personality and approval settings, plus text, history, task controls, and diagnostics. |
 | Which voice API was researched? | GPT-Live 1 (`gpt-live-1`), released on 2026-09-10 according to the OpenAI changelog. Use the Live session protocol, not a GPT-4o Chat Completions endpoint. [O1][O2] |
 | Can Hermes perform delegated work? | Live client delegation allows an application-controlled backend. Hermes Desktop already implements this pattern. [O3][H1–H3] |
 
@@ -45,13 +45,13 @@ Hermes remains responsible for models, tools, profile memory, approvals, and ses
 
 Ownership is fixed by `Access subject → Rio conversation → gateway ID → Hermes session ID`. A run adds `Rio request ID → Rio run ID → Hermes run ID`. Every operation rechecks the owning subject; an ID alone never grants access.
 
-A gateway stores a display name, machine, profile label, HTTPS origin, last diagnostic status/time, and encrypted credentials. The profile label documents the process behind its configured origin; it is not a remote process selector. Used gateway routes cannot be retargeted to another machine, profile, or URL. Add another binding instead.
+A gateway stores its name, voice, editable prompt, tool approval policy, machine, profile label, HTTPS origin, last diagnostic status/time, and encrypted credentials. The selected gateway supplies the speaking identity as `You are <name>.` followed by its prompt. The first gateway is the initial selection; the browser remembers subsequent selections in localStorage. The profile label documents the process behind its configured origin; it is not a remote process selector. Used gateway routes cannot be retargeted to another machine, profile, or URL. Add another binding instead.
 
 Hermes also supports multiplexed `/p/<profile>/...` routing. Rio uses separate origins for the two existing processes and does not merge their supervisors or expose arbitrary profile/path proxying. [H4][H8]
 
 One named Tunnel can publish several gateways on a machine. Another machine gets its own connector topology and bindings. Do not place distinct machine identities behind interchangeable HA replicas of the same Tunnel: a hostname must resolve to the intended agent, not a random replica.
 
-D1 retains encrypted gateway/voice credentials, conversation mappings, request hashes, pending admission input, voice-call reservations, and run status/output. Hermes is the primary task-history store. Rio fetches the latest 200 raw history records and displays user/assistant text; the conversation list contains the latest 100 entries. This is not a complete history archive or an end-to-end encrypted system.
+D1 retains encrypted gateway/voice credentials, conversation mappings, request hashes, pending admission input, voice-call reservations, run status/output, and exact-request approval receipts. Hermes is the primary task-history store. Rio fetches the latest 200 raw history records and displays user/assistant text; the conversation list contains the latest 100 entries. This is not a complete history archive or an end-to-end encrypted system.
 
 ## Text execution and recovery
 
@@ -90,13 +90,13 @@ The browser never receives the gateway credentials and never calls a gateway ori
 
 Mutation requests require the application's Origin header, bodies are limited to 32 KiB, and configured gateway addresses must be HTTPS origins without user information or arbitrary paths. There is no user-controlled transparent proxy. Secret inputs clear after saving or closing Settings.
 
-Static assets run through the Worker authentication path. `workers.dev` and preview URLs are disabled. Production has no `LOCAL_DEV` binding; the local bypass accepts only designated development hosts. Security headers restrict embedding, content sources, and device access. The local voice build permits microphone access from the application origin after an explicit user gesture.
+Static assets run through the Worker authentication path. `workers.dev` and preview URLs are disabled. Production has no `LOCAL_DEV` binding; the local bypass accepts only designated development hosts. Security headers restrict embedding, content sources, and device access. The application permits microphone access from the application origin after an explicit user gesture.
 
 `GET /api/live` is the only public application endpoint. It returns service/version/revision metadata without checking the gateway or incurring model calls. Gateway diagnostics check health, capabilities, and durable idempotency separately. Application failure logs contain request IDs and error categories, not credentials or full prompts.
 
 Tunnel provides outbound connectivity and transport, not application authorization. Both Hermes listeners stay on loopback and no router ports are opened. Quick Tunnels are unsuitable for this SSE path; the documented Quick Tunnel service does not support SSE. [C1–C5][C8]
 
-## Local Azure voice architecture
+## Azure voice architecture
 
 Voice reuses the validated text transport. Desktop's voice protocol and delegation handling are references, while its `hermes serve` JSON-RPC execution path is a different backend and is not copied. [H2][H3][H6]
 
@@ -123,6 +123,8 @@ The server retains the session ID and attaches at `/openai/v1/live/sessions/{id}
 
 WebRTC media travels between browser and provider. The sideband also reflects audio frames; the Worker cannot be described as never receiving audio. Discard those frames without logging, persistence, or playback, and measure their processing cost. A compatible provider must implement Live session creation, WebRTC SDP, delegation, sideband, and closure; ordinary Chat Completions compatibility is insufficient.
 
+Playback uses one native HTML audio element attached to the WebRTC stream. Input and output levels come from `RTCPeerConnection.getStats()` at 10 Hz. Application code does not create an AudioContext or analyser for the call; this avoids the Web Audio interaction associated with the reported Safari crackling.
+
 ### Delegation and context
 
 A delegation event has no task text. The coordinator collects `session.input_transcript.delta` and `session.output_transcript.delta` with their timestamps, then assembles recent context around the delegation's `offset_ms`. It briefly waits for late fragments and deduplicates both delegation IDs and already-submitted user timestamp ranges. Timestamps are not reliable sentence boundaries. [O3]
@@ -137,7 +139,7 @@ One Durable Object per Live session owns sideband events, transcript assembly, d
 
 Ownership, provider/run IDs, processed delegations, and result-delivery state are persisted before external work. Unknown Hermes admission reuses its fixed request identity. Unknown steering is not automatically repeated, and an unconfirmed correction prevents the earlier result from being announced as current. A coordinator restart closes the existing session; it never automatically creates a new paid call.
 
-Audio interruption and task interruption are separate. Additional information steers the foreground task. Stop waits for a terminal status. Exact pending approval IDs accept only once or deny; speech never grants permanent permission. Ending voice leaves existing Hermes work available through ordinary run status and history.
+Audio interruption and task interruption are separate. Additional information steers the foreground task. Stop waits for a terminal status. Each new run snapshots the gateway’s `ask` or `auto` approval mode. Ask mode presents the exact pending request; auto mode sends `once` for each eligible request from the Worker. D1 claims and confirms replies by run/request ID, hides stale confirmed requests, and never automatically retries an uncertain reply. Spoken agreement does not change the saved policy. Ending voice leaves existing Hermes work available through ordinary run status and history.
 
 An outbound sideband WebSocket prevents Durable Object hibernation and can incur duration charges. It is not an indefinitely free idle connection. [C7]
 
@@ -145,11 +147,13 @@ An outbound sideband WebSocket prevents Durable Object hibernation and can incur
 
 OpenAI's research-time GPT-Live list price was $0.05/minute; this is not a statement of the owner's Azure billing terms. Verify the configured Azure deployment's current pricing separately. Muting and tool wait time do not end a session. [O2][O4][O6]
 
+A connected call requests a browser screen wake lock. Ending, page departure, or `document.hidden` immediately releases owned media and the lock. Backgrounding cancels pending startup and closes a session even if its creation response arrives later. A best-effort close beacon requests provider shutdown; server heartbeat limits remain the cleanup backstop. Returning to the foreground never starts a replacement call. Unsupported or denied wake locks do not prevent audio use.
+
 Normal tests create no paid sessions. Server alarms cap each call at ten minutes, two minutes without user transcript activity, and 25 seconds without a browser heartbeat. Closing allows 15 seconds for final provider acknowledgment. Scheduling and network delays mean these are application limits, not vendor monetary caps.
 
 Enforce server-side duration and concurrency limits. `session.usage.updated.usage.seconds` is cumulative and must not be summed repeatedly. Wait for `session.closed` when ending a session; otherwise report final usage as unconfirmed. Muting does not stop billing. A long Hermes task may continue after voice ends.
 
-Real local acceptance verified Azure speech input, a single delegated Hermes file read through the Tunnel, the exact nonce in Azure's output transcript, incoming WebRTC audio, and confirmed 31.4-second closure. Physical mobile browsers, echo/Bluetooth, Chinese corrections, interruption, and network transitions remain separate checks. See [the evidence and limits](local-voice.md).
+Real local acceptance verified Azure speech input, delegated Hermes file reads through both profile Tunnels, exact nonces in Azure output transcripts, incoming WebRTC audio, and confirmed closure (Mongo 31.4 seconds; Cherry 31 seconds). The owner subsequently confirmed normal production Safari audio. Physical wake-lock/background behavior, echo/Bluetooth, Chinese corrections, interruption, and network transitions remain separate device checks. See [the evidence and limits](local-voice.md).
 
 ## Alternative connectivity
 

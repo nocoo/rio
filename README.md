@@ -3,19 +3,21 @@
 <p align="center">A little clarity. A natural conversation.</p>
 <p align="center"><a href="https://rio.hexly.ai">Open Rio</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/poc-plan.md">Setup</a> · <a href="docs/validation.md">Validation</a></p>
 
-Rio is a lightweight web client for your local Hermes agents. Choose an agent, send a message, and use its existing models, tools, and memory from your phone or computer.
+Rio connects voice conversations on your phone or computer to your own Hermes agents. Choose an agent, start talking, and use its existing models, tools, and memory. Text conversations remain one tap away.
 
-The text POC is deployed at **https://rio.hexly.ai**, protected by Cloudflare Access. Both the default and cherry profiles have passed real file-reading, conversation, and routing checks through the deployed Worker. Azure Foundry GPT-Live 1 is available locally at **https://rio.dev.hexly.ai**: a real voice request reached Mongo/default Hermes through the Tunnel, read a fresh local nonce, and returned a spoken result. Azure confirmed closure and 31.4 seconds of usage. Voice has not been deployed to production.
+**v0.1.0** is deployed at **https://rio.hexly.ai**, protected by Cloudflare Access. Azure Foundry GPT-Live 1 handles speech; the selected Hermes Gateway handles delegated analysis and tools through a named Tunnel. Both Mongo/default and Cherry passed real local voice-to-file-reading checks, and both passed production text checks. The owner confirmed normal production Safari audio after the native-playback fix.
 
 ## What works
 
 - Independent gateway connections for each machine and Hermes profile.
-- Streaming replies, tool activity, conversation history, steering, stopping, and single-action approvals.
+- Per-agent name, voice, editable prompt, and tool approval policy: ask each time or Always approve (YOLO).
+- Streaming replies, optional tool activity, conversation history, steering, stopping, and exact-request approval controls.
 - Immersive settings with connection diagnostics and a Tunnel setup guide.
 - Write-only credentials, encrypted storage, and separate human and service authentication.
-- Local voice: saved Azure settings, WebRTC audio, live captions, independent microphone/playback controls, Hermes delegation, approvals, and bounded call lifetimes.
+- Saved Azure settings, native WebRTC audio, flowing captions, independent microphone/playback controls, and Hermes delegation.
+- Screen wake lock during calls, immediate media release on backgrounding, manual reconnection, and bounded call lifetimes.
 
-The interface uses warm ivory, teal, glass artwork, locally bundled typography, and restrained motion. Desktop and mobile layouts are tested with Playwright. See the [experience notes](docs/experience.md).
+The interface uses Rio’s parrot identity, rainforest tones, flowing water motion, locally bundled typography, and rising lyric-like captions. Desktop and mobile layouts are tested with Playwright. See the [experience notes](docs/experience.md).
 
 ## Connection
 
@@ -50,7 +52,7 @@ bun run dev
 
 Open **http://127.0.0.1:7054**. On the configured development machine, **https://rio.dev.hexly.ai** proxies to the same port through the existing Caddy wildcard certificate. Local D1 state and encryption keys are separate from production.
 
-For voice, open **Settings → Voice**, enter the Azure resource endpoint, GPT-Live deployment name, and API key, then save. Choose a gateway and explicitly start a voice conversation. See [local voice setup and validation](docs/local-voice.md). Saving configuration does not start a call.
+Open **Settings → Voice connection** to save the Azure resource endpoint, GPT-Live deployment name, and API key. Use **Settings → Your agents** to choose each agent’s voice, prompt, and tool approval policy, then start a call from the home screen. See [local voice setup and validation](docs/local-voice.md). Saving configuration does not start a call.
 
 If this machine blocks the npm registry, use the temporary package mirror documented in its machine rules. Do not change the committed lockfile to mirror-specific URLs.
 

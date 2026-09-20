@@ -21,3 +21,21 @@ The first sideband implementation used `AbortSignal.timeout(10000)` on the WebSo
 The initial implementation reused the WebRTC creation request's bearer-key authentication for the sideband upgrade. The configured Azure Foundry resource accepted session creation, but redirected the sideband request with HTTP 302 to a WebSocket URL containing an `api-key` query parameter. Rio correctly refused to follow that redirect, but reported an inaccurate deployment/voice error. Two user attempts created provider sessions without attaching controls; their final usage was unconfirmed.
 
 A diagnostic with an intentionally invalid SDP confirmed the resource key and deployment without creating a session. An attachment probe against the old session reproduced the 302. Sending the resource key in Azure's `api-key` header instead reached the actual session handler, which reported that the old call no longer existed. The sideband now uses that header, retains manual redirect rejection, and keeps credentials out of the URL. Attachment errors are distinguished from creation errors. The workerd provider fixture reproduces the bearer-header redirect and verifies the header-only attachment path.
+
+## 2026-09-20 — Database export affected a concurrent diagnostic
+
+A production D1 export briefly paused the database while a gateway diagnostic ran concurrently. That request returned 500 and then recovered to 200. Wrangler also printed a one-hour presigned SQL download URL into tool output. The backup was retained privately with mode 0600; the URL is not reproduced here.
+
+Future exports must capture and redact signed download URLs and run sequentially with availability checks. A routine additive migration does not justify repeating the export. Existing encryption keys and service credentials were preserved.
+
+## 2026-09-20 — Partial staging moved insertion-only hunks
+
+Splitting permission and lifecycle work with a filtered zero-context patch moved insertion-only hunks to unintended lines in the intermediate commit. The final working tree and the tested release were unchanged, but that intermediate commit was not independently correct.
+
+Before publication, the two local commits were rebuilt from verified original line positions. The corrected staged content was reviewed and the final tree was verified byte-for-byte unchanged. Review staged snapshots before committing; use context-preserving patches or construct the complete intended file rather than filtering zero-context hunks.
+
+## 2026-09-20 — Development server retained a module-resolution failure
+
+The long-running Vite instance retained a failure resolving the new approval module and returned HTTP 500, although the file existed and fresh test instances passed. After checking that local D1 had no open voice session, only Rio’s development process was restarted. Liveness and the saved gateway API then returned 200 on port 7054.
+
+Check the existing development instance after adding Worker modules; a successful fresh fixture server does not establish that hot reload recovered the running instance.

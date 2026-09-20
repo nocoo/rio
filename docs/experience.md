@@ -1,54 +1,49 @@
 # Rio experience
 
-Production runs the text conversation release. Local development adds an immersive Azure Foundry GPT-Live interface and saved provider settings, with a real voice-to-Hermes call verified.
+Rio opens directly into a voice conversation space. The parrot is the product identity; the selected Hermes agent supplies the speaking identity. Text is a secondary surface.
 
 ## Visual direction
 
-Warm ivory, deep teal, translucent glass, and quiet water reflections establish the visual identity. Instrument Serif carries short expressive headings; DM Sans carries controls and conversation text. Fonts and artwork are served locally. Shared CSS tokens define the core palette, surface, radius, and shadow.
+Rainforest tones, flowing water, and soft light establish the setting. Instrument Serif carries expressive headings; DM Sans carries controls and conversation text. Fonts and artwork are served locally. Shared CSS tokens define the palette, surfaces, radii, and layers.
 
-The idle screen contains a glass loop, a brief invitation, voice/text entry points, and the composer. Beginning a conversation gives that space to the messages. Connection details appear in Settings, while the main page keeps the agent selector, history, and controls within reach.
+The home screen keeps the agent selector, a clear invitation to talk, and compact access to settings and text history. Captions rise from the bottom like lyrics. Native WebRTC statistics supply separate input and output levels for the river animation. Reduced-motion preferences suppress decorative motion.
 
-CSS animates entrances and transitions. Reduced-motion preferences disable decorative motion. These animations do not represent microphone activity or model readiness.
+## Voice and identity
 
-## Conversation behavior
+The first configured gateway is selected initially. Later selections are remembered in localStorage. Each agent has its own name, supported voice, and editable full prompt. Session instructions begin with `You are <configured name>.` and then the saved prompt. Rio does not introduce a separate speaking persona, fallback agent, or automatic routing layer.
 
-Selecting an agent starts a separate conversation associated with that gateway. Previous conversations remain in history. A conversation never changes its gateway because another agent was selected elsewhere.
+The default prompt asks the agent to briefly explain a task before delegating it to Hermes. Agent selection remains fixed during a call. Name, voice, and prompt changes apply to the next call.
 
-Assistant text appears incrementally. Tool events produce a short activity label. Additional input during a task is explicitly labeled as a direction to that task. Stop displays “Stopping” until Hermes confirms a terminal status.
+Tool activity is optional, with a terminal icon identifying the diagnostic surface. Production starts with activity hidden; development starts with it visible. The preference is stored in the browser. Permission requests and actionable errors remain visible independently of this preference.
 
-User bubbles contain the message without a redundant “YOU” label. Once Hermes accepts a message or direction, it appears immediately. Delayed history is reconciled without removing accepted messages or merging separate identical submissions.
+## Call lifecycle
 
-An uncertain submission retains its request ID and offers “Retry same task.” A refresh can recover the task through history and status polling. It does not open another consumer of the Hermes event stream.
+Calls start only from an explicit action. Opening the page or saving settings never creates a paid session. Microphone input stays disabled until the provider and both control connections are ready. Microphone mute and speaker mute are independent; muting keeps the call open.
 
-Approvals show the requested action and offer **Allow once** or **Deny**. The UI does not create permanent approval or treat an unrelated reply as permission.
+Playback uses a native HTML audio element and no application Web Audio graph. The owner confirmed normal Safari audio after this change. Blocked autoplay offers a tap-to-listen control.
 
-Markdown renders assistant text. Raw tool arguments and reasoning events are not rendered as assistant replies. Hermes profile personalities remain intact, including language, forms of address, and emoji.
+A connected call requests a screen wake lock. Ending the call releases it. Moving the page into the background immediately stops microphone tracks and playback, closes WebRTC, and requests provider closure. Pending startup is cancelled too. Returning to the foreground does not reconnect; the user chooses when to talk again. A denied or unavailable wake lock does not block the conversation. Physical-device wake-lock behavior remains subject to the browser and operating system.
 
-## Immersive settings
+A separate Stop task control stops Hermes cooperatively. Ending voice preserves existing Hermes work and its history. Final voice usage is confirmed only after the provider reports closure.
 
-Settings opens within the application using a Radix dialog. Desktop uses a broad panel and side navigation; mobile uses a full-screen surface with its own scroll area. Closing it returns to the current conversation and preserves the composer draft.
+## Tool permissions
 
-Each gateway shows its name, machine, profile, HTTPS address, and last diagnostic result. New connections require all three credentials: Hermes API key, Access client ID, and Access client secret. During editing, empty credential fields preserve saved values; the server never returns those secret values.
+Each agent offers **Ask each time** (the default) or **Always approve (YOLO)** under Tool approvals. The saved policy applies to new text and voice tasks. Auto mode authorizes requested actions, including commands and file changes, within those Rio tasks.
 
-The guide explains the Hermes API adapter, one named Tunnel per machine, and separate protected hostnames for each gateway. Infrastructure setup uses Cloudflare tools outside Rio; the interface does not request an account-management token.
+Manual requests show the exact action with **Allow once** and **Deny**. Clicking either disables both buttons immediately and spins the selected button. A confirmed card disappears; stale status snapshots cannot bring it back. A different request arriving during submission remains available after that submission finishes. Unconfirmed automatic decisions require explicit review rather than automatic retries.
 
-“Connected” means the gateway passed health and capability checks at the recorded time. It is not a live heartbeat or a guarantee that its model provider is available.
+## Text conversations
 
-## Mobile and accessibility
+Text opens in a secondary dialog with no voice entry in its composer. Agent selection creates a separate conversation bound to that gateway; history retains earlier conversations and their original routes.
 
-- The composer respects viewport and safe-area sizing. Mobile Enter inserts a line break; the send button submits. Desktop Enter submits unless Shift is held or an input method is composing.
-- Dialogs and menus provide focus management, keyboard navigation, accessible names, and dismissal controls.
-- Errors remain visible with a dismiss action. Loading, approval, and terminal states have explicit text.
-- Desktop and 390-pixel mobile captures have no horizontal overflow or browser script errors. Mobile evidence is Chromium emulation, not physical-device certification.
+Accepted messages and directions appear immediately. User bubbles have no redundant YOU label. Delayed history cannot remove an accepted message or merge separate identical submissions. Markdown renders assistant text; raw tool arguments and reasoning are not assistant replies.
 
-## Local voice experience
+Additional text during a run is a direction to that task. Stop remains Stopping until Hermes confirms a terminal state. An uncertain submission retains its request ID and offers Retry same task. Reload recovery uses status and history instead of opening another Hermes event consumer.
 
-Voice shares the selected agent and conversation. The full-screen dialog uses the same glass artwork and typography, with a call timer, immediate captions, microphone/speaker controls, and compact task/approval cards. Microphone input, playback, and Hermes task activity are separate states: all three can be active simultaneously.
+## Settings and accessibility
 
-Ending voice releases the microphone and closes the billed Live session. Muting keeps the session open and may continue billing. Stopping a Hermes task remains separate; interrupting speech cannot undo a completed tool action.
+Settings uses a Radix dialog with a broad desktop panel and a scrollable mobile surface. Agent settings contain name, voice, prompt, approvals, and connection credentials. Voice connection contains the Azure endpoint, deployment, and write-only key. The connection guide explains Tunnel setup outside Rio.
 
-Settings include the Azure resource URL, write-only key, deployment name, and supported voice. Saved keys are not returned to the browser. Saving or opening the page does not start a billed session. The call starts only from an explicit action. Input remains disabled until both connections and Azure's `session.started` are ready.
+Credential reads never return secrets. Empty credential fields preserve saved values when editing. Connected means the last gateway health and capability check passed; it is not a continuous readiness guarantee.
 
-Separate native audio analysers measure input and output activity and update the visual levels at 10 Hz. Reduced-motion preferences remove decorative movement. Blocked playback offers an explicit enable-sound action. Ending a call stops microphone tracks immediately, then waits for final provider usage; refreshing never automatically opens another microphone or session.
-
-Physical-device acceptance must cover microphone permission, autoplay, speaker echo, Bluetooth changes, virtual keyboards, lock screens, Wi-Fi/cellular transitions, Chinese names and dates, interruption, and session closure. A reachable Cloudflare page does not establish that a device can reach the OpenAI media service.
+Dialogs and menus support focus management, keyboard navigation, dismissal, and accessible names. The composer respects safe areas. Mobile Enter inserts a line break; desktop Enter submits except during composition or with Shift. Browser coverage uses desktop and 390-pixel touch emulation and reports no horizontal overflow. Hardware microphone, Bluetooth, network transitions, and screen-lock behavior require device testing.

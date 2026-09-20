@@ -2,7 +2,7 @@
 
 ## Scope
 
-Rio is a private web client for existing local Hermes Gateway processes. Production is the validated text POC. Local development includes Azure Foundry GPT-Live 1 settings, browser WebRTC, and a native Durable Object voice coordinator. A real local Azure → Mongo/default Hermes → spoken-result call passed on 2026-09-20 with confirmed closure. Voice has not been deployed to production.
+Rio connects browser voice and text conversations to existing local Hermes Gateway processes. Production includes Azure Foundry GPT-Live 1, native browser WebRTC, and a Durable Object voice coordinator. Both Mongo/default and Cherry passed real local voice delegation with confirmed closure on 2026-09-20; the owner confirmed normal production Safari audio after the native-playback fix.
 
 ## Structure
 
@@ -34,7 +34,7 @@ Rio is a private web client for existing local Hermes Gateway processes. Product
 - Keep `LOCAL_DEV` in ignored local variables only. Keep `workers.dev` and preview URLs disabled.
 - Hermes run streams have one consumer. Claim once; recover via status and history polling.
 - Preserve request IDs across uncertain admission. Never repeat a model/tool run just to obtain its result.
-- Stop is cooperative. Approvals must match the exact pending request and allow only once or deny.
+- Stop is cooperative. Approvals must match the exact pending request and send only once or deny. Each new run snapshots its gateway approval mode: ask by default, or explicitly saved auto. Deduplicate decisions by run/request ID; uncertain auto replies require manual review.
 - `/api/live` is public Worker liveness, not gateway or model readiness.
 - Keep secrets, `.dev.vars`, operational evidence, artifacts, and `reference/` out of Git.
 - Do not alter local certificates, Keychain, or unrelated services for this project.
@@ -46,6 +46,9 @@ Rio is a private web client for existing local Hermes Gateway processes. Product
 - Persist request identity before admission. Never automatically repeat an uncertain Azure session-creation POST or an unconfirmed Hermes steer.
 - Only return a final result as current when all its corrections were acknowledged. Preserve exact approval request IDs; speech never grants permanent permission.
 - Drop reflected sideband audio without logging or storage. Usage snapshots are cumulative; only `session.closed` can confirm final voice usage.
+- Keep native WebRTC playback on an HTML audio element. Read levels with getStats; do not attach Web Audio analysers to the call.
+- Request a screen wake lock while connected. Backgrounding or leaving the page releases all owned media immediately and requests closure. Foregrounding never reconnects automatically.
+- Check the current production call before migration or deployment; do not interrupt an owner’s live test.
 
 ## Validation discipline
 

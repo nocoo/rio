@@ -2,7 +2,7 @@
 
 Status: deployed on 2026-09-20. Both local Hermes profiles are connected and verified. See [validation](validation.md) for the distinction between live acceptance and fixture-based tests.
 
-The deployed version remains the text POC. Azure Foundry voice is implemented and has passed a real local Mongo/default call at `rio.dev.hexly.ai`; see [voice setup and evidence](local-voice.md). Voice code and database migrations have not been applied remotely.
+Production runs v0.1.0 with Azure Foundry voice, per-agent settings, and secondary text conversations. Both profiles passed real local voice delegation at `rio.dev.hexly.ai`; see [voice setup and evidence](local-voice.md).
 
 ## Current resources
 
@@ -81,7 +81,7 @@ Use a named Tunnel for SSE. Quick Tunnel is not the supported transport. Keep ga
 
 ## Configure and deploy the Worker
 
-1. Provision the D1 database and set its binding in `wrangler.jsonc`. Production has `0001_initial.sql`. Local development also has `0002_voice_settings.sql` and `0003_voice_sessions.sql`. A future voice rollout requires both D1 migrations and the `VOICE_SESSIONS` SQLite Durable Object binding/migration already declared in `wrangler.jsonc`.
+1. Provision the D1 database and set its binding in `wrangler.jsonc`. Apply all numbered D1 migrations, including `0005_tool_approvals.sql`, and retain the `VOICE_SESSIONS` SQLite Durable Object binding/migration declared in `wrangler.jsonc`. Migration 0005 adds per-gateway and per-run approval modes with `ask` defaults and exact-request approval receipts.
 2. Protect `rio.hexly.ai` with the human Access application. The Worker independently verifies issuer, audience, signature, expiry, and human identity. Keep alternate `workers.dev` and preview URLs disabled.
 3. Create a random 32-byte, base64-encoded encryption key and set it as the `ENCRYPTION_KEY` Worker Secret using Wrangler's secure prompt or file input. Keep a private recovery copy. Do not put it in `vars` or overwrite it after credentials have been saved without re-encrypting the records.
 4. Run the checks and deploy:
@@ -111,7 +111,7 @@ The nmem allocation is: dev 7054, Playwright 17054, reserved BDD 27054, inspecto
 
 Create `.dev.vars` from `.dev.vars.example`, supply a separate local encryption key, set file mode `0600`, apply local migrations, and run `bun run dev`. `LOCAL_DEV` belongs only in this ignored file. Local D1 uses the `local-developer` owner and is independent of production. Both real gateway bindings are configured in the current local database.
 
-Configure **Settings → Voice** in the local product to save the Azure endpoint, deployment, voice, and API key. These settings are separate from production. The native Durable Object coordinator needs no additional local bridge, Hermes process, or listening port.
+Configure **Settings → Voice connection** to save the Azure endpoint, deployment, and API key. Configure voice, prompt, and tool approval mode separately under **Settings → Your agents**. These settings are separate from production. The native Durable Object coordinator needs no additional local bridge, Hermes process, or listening port.
 
 ## Monitoring and diagnosis
 
@@ -141,4 +141,4 @@ The private operational directory is `~/.config/rio`, mode `0700`. Evidence and 
 - Restore the profile configuration backups through the existing supervisors and confirm other Hermes platforms still work.
 - Clean up recorded test fixtures separately. Do not delete original conversations, memory, profiles, certificates, or unrelated Cloudflare resources.
 
-Before a production voice rollout, complete the remaining physical-device and Cherry voice checks in [local voice acceptance](local-voice.md), verify Azure pricing/capacity, and save a separate production provider configuration.
+Before each deployment, check `/api/voice/sessions/current` and wait for any owner-operated call to end. Preserve saved provider credentials and the encryption key. Local and production configurations remain separate. Remaining device acceptance is tracked in [voice validation](local-voice.md).

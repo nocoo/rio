@@ -2,20 +2,20 @@
 
 Implementation, fixture validation, and real Azure/Hermes acceptance: **2026-09-20**.
 
-The local dev server is available at **https://rio.dev.hexly.ai** on port **7054**. Production at `rio.hexly.ai` remains the validated text POC. Voice changes and migrations have not been deployed remotely.
+The local dev server is available at **https://rio.dev.hexly.ai** on port **7054**. Production at **https://rio.hexly.ai** runs the same voice architecture behind Cloudflare Access. Local and production D1 configurations remain separate.
 
-**The real local voice loop passed.** The owner's saved Azure resource accepted browser WebRTC and an authenticated server sideband. A generated spoken request caused Mongo/default Hermes to read a fresh nonce file through the existing Tunnel. Azure returned the nonce in its output transcript and delivered audio to the browser. The provider confirmed closure and **31.4 seconds** of final usage. This used generated speech as the browser's microphone source; physical microphones and mobile devices remain separate acceptance work.
+**The real local voice loop passed.** The owner's saved Azure resource accepted browser WebRTC and an authenticated server sideband. A generated spoken request caused Mongo/default Hermes to read a fresh nonce file through the existing Tunnel. Azure returned the nonce in its output transcript and delivered audio to the browser. The provider confirmed closure and **31.4 seconds** of final usage. This used generated speech as the browser's microphone source. A separate Cherry check also passed, and the owner subsequently confirmed normal production Safari audio. Remaining hardware acceptance is listed below.
 
 ## Configure the local product
 
-1. Open **Settings → Voice**.
+1. Open **Settings → Voice connection**.
 2. Enter the Azure resource endpoint, for example `https://your-resource.openai.azure.com`. Use the resource endpoint, not a Foundry portal or project-management URL.
 3. Enter the deployment name of a GPT-Live 1 model in that resource. This can differ from the model's `gpt-live-1` identifier.
-4. Enter the resource's API key and select a supported voice. The default is `marin`.
+4. Enter the resource's API key. Select the supported voice separately under **Settings → Your agents → Agent settings**, alongside the editable prompt and tool approval policy.
 5. Save. The form clears the key; subsequent reads show only that a key is saved. An empty key on later saves preserves the existing key, unless the resource endpoint changes.
-6. Choose Mongo/default or Cherry/cherry on the conversation screen, open **Voice conversation**, then select **Start voice conversation** and permit the microphone.
+6. Choose Mongo/default or Cherry/cherry on the home screen, select **Let’s talk**, and permit the microphone. The first agent is selected initially; subsequent choices are remembered in the browser.
 
-Saving settings and opening the voice panel never start a paid call. The provider key is encrypted in local D1 using the existing local `ENCRYPTION_KEY` and the owner's identity as authenticated encryption context. No key is placed in browser storage or returned by configuration reads. Local configuration is separate from production; a later deployment requires saving the production configuration separately.
+Saving settings and opening the page never start a paid call. The provider key is encrypted in local D1 using the existing local `ENCRYPTION_KEY` and the owner's identity as authenticated encryption context. No key is placed in browser storage or returned by configuration reads. Local configuration is separate from production. Both environments currently have saved provider settings; deployments must preserve their encryption keys.
 
 ## Runtime design
 
@@ -54,7 +54,7 @@ The browser polls authenticated control status every two seconds. The service-to
 
 Delegation IDs and already-submitted user transcript ranges prevent repeat execution. An uncertain admission retains the same request/input and Hermes idempotency key. Additional speech steers the current foreground run. A failed or uncertain steer is not retried automatically; its final result is withheld as current and the user is told that the correction was unconfirmed. A UI stop waits for a terminal status and does not report cancellation just because the stop request was accepted.
 
-Tool approvals remain explicit **Allow once** or **Deny** actions matching the exact pending request ID. Spoken agreement does not grant permanent tool permission. Credentials and raw tool/reasoning output are not used as voice progress messages.
+Each new task snapshots its agent’s saved **Ask each time** or **Always approve (YOLO)** policy. Ask mode offers **Allow once** or **Deny** for the exact pending request. Auto mode sends `once` from the Worker for each eligible request, with D1 receipts preventing repeated replies. An uncertain automatic response is left for manual review. Spoken agreement does not change the policy. Credentials and raw tool/reasoning output are not voice progress messages.
 
 Completed results are appended using their current delegation ID. Each append is at most 480 UTF-8 bytes, a conservative bound below the 500-token limit for byte-level tokenization, including Chinese and emoji. Very long spoken results are bounded and explicitly point to the complete text result. Appended acknowledgments confirm context injection, not that audio was heard. Hermes retains the full task input/history; Rio displays the user-facing utterance in place of its own voice prompt wrapper.
 
@@ -64,7 +64,7 @@ Completed results are appended using their current delegation ID. Each append is
 - Close after two minutes without user transcript activity or 25 seconds without a browser heartbeat. Alarms run approximately every two seconds; in-flight network work can delay a deadline.
 - A WebSocket handshake timeout is cleared once connected; it is not the call lifetime.
 - Hanging up stops microphone capture immediately, requests provider closure, and retains the control connection while waiting for final usage. A separate **Stop task** action controls Hermes; hanging up alone does not cancel work.
-- Page departure attempts a best-effort close beacon. Server alarms enforce cleanup even if that request is lost. Reopening the UI reads the existing call; it never automatically opens another microphone or creates another paid session.
+- A connected call requests a screen wake lock. Hangup or backgrounding releases it. Backgrounding and page departure immediately release microphone, playback, and WebRTC and attempt a close beacon. Pending startup is cancelled; a late session response is closed. Server alarms enforce cleanup if the beacon is lost. Foregrounding never reopens the microphone or creates a replacement session.
 - A coordinator restart closes the old voice session rather than continuing with missing sideband history. Hermes work remains discoverable through the original run and conversation IDs.
 - `usage.seconds` snapshots are cumulative. Final usage is confirmed only by `session.closed` with valid usage. A 15-second close deadline produces an explicitly unconfirmed result if Azure does not acknowledge.
 
@@ -75,10 +75,10 @@ Muting does not stop billing. Duration limits are application controls, not guar
 | Layer | Evidence |
 | --- | --- |
 | Types/build | `bun run check` passes. |
-| Workerd and pure context tests | Nine tests pass, using isolated D1/Durable Objects, signed Access JWTs, a simulated Azure sideband, and simulated Hermes. |
-| Browser | Twelve tests pass across desktop and mobile Chromium emulation, including three successive text turns, repeated text, and an accepted direction absent from delayed history. |
-| Media | Native browser-to-browser WebRTC carries synthetic audio. Real data-channel events render captions. Output activity is measured from the received audio track. |
-| Controls | Independent input/output mute, exact approval, graceful close, final usage display, and microphone-track release are verified. |
+| Workerd and pure context tests | Twelve tests pass, using isolated D1/Durable Objects, signed Access JWTs, a simulated Azure sideband, and simulated Hermes. |
+| Browser | Twenty-two tests pass across desktop and mobile Chromium emulation, including successive text, delayed history, permission settings and duplicate prevention, wake-lock release, and background startup cancellation. |
+| Media | Native browser-to-browser WebRTC carries synthetic audio. Captions use actual data-channel events. Levels come from getStats; the fixture rejects application AudioContext creation. |
+| Controls | Independent mute, spinning/disabled approval buttons, stale-card suppression, closure, final usage, and immediate media release are verified. |
 | Configuration | Save/reload, write-only encrypted keys, owner isolation, endpoint validation, and no paid creation on settings interactions are verified. |
 | Recovery | Same-request creation, delegation deduplication, admission replay, uncertain-correction suppression, single stream ownership, cumulative usage, and abandoned-browser cleanup are verified. |
 | Refresh | Browser emits an accepted close beacon and does not reopen the microphone or create a replacement session. Beacon delivery is best effort; server abandonment closure is verified separately in workerd. |
@@ -106,9 +106,21 @@ The successful call used the saved Foundry resource, `gpt-live-1` deployment, an
 
 The ignored `.dream-loop/live-2026-09-20T04-48-36.252Z/` directory retains the input recording, status/events, media statistics, and screenshots. A preceding diagnostic call (`dc850c6d-9b5c-460a-9553-b26d936ab790`) established both connections but received no transcripts from its finite synthetic microphone source. It was closed with provider-confirmed usage of zero. The successful harness waited for `session.started` and maintained a continuous microphone stream. These are distinct from the owner's earlier startup failures, whose unconfirmed closure is recorded in `Retrospective.md`.
 
+### Cherry voice acceptance
+
+A separate real local call used Cherry/cherry and the `willow` voice. The generated request supplied a file path without its nonce. Hermes returned the full fresh nonce, Azure’s output transcript contained it, and closure was confirmed with 31 seconds of usage.
+
+| Identifier | Value |
+| --- | --- |
+| Rio call | `74e099c9-062f-43c0-b86b-6d833a77fe09` |
+| Rio conversation | `d295b5b8-84b3-48a6-9474-4012fa3eee8e` |
+| Rio run | `9276924e-33ab-4ba6-ab9e-bf2a6dd05ab4` |
+| Hermes run | `run_1591f5311d154e8b9ae98f07323f8d6e` |
+| Private evidence | `.dream-loop/live-2026-09-20T05-55-58.176Z/` |
+
 ### Remaining acceptance
 
-Verify a spoken correction and interruption on a physical device, including microphone permission, autoplay, echo, Bluetooth routing, screen lock, and Wi-Fi/cellular changes. Repeat the real voice routing check with Cherry before production rollout. Normal `test` commands must never create these paid sessions.
+The owner reports normal desktop operation and normal production Safari audio after the native-playback fix. Verify the new screen wake lock and background shutdown on the physical phone, plus spoken correction, interruption, autoplay, echo, Bluetooth routing, and Wi-Fi/cellular changes. Browser visibility and wake-lock fixtures are lifecycle regression evidence, not proof of physical display behavior. Normal `test` commands never create paid sessions.
 
 ## Official references
 
