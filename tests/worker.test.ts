@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
@@ -66,8 +66,10 @@ beforeAll(async () => {
     outboundService: outbound,
   }));
   const db = await worker.getD1Database('DB');
-  const sql = await readFile(resolve('migrations/0001_initial.sql'), 'utf8');
-  await db.batch(sql.split(';').filter(statement => statement.trim()).map(statement => db.prepare(statement)));
+  for (const file of (await readdir('migrations')).filter(file => file.endsWith('.sql')).sort()) {
+    const sql = await readFile(resolve('migrations', file), 'utf8');
+    await db.batch(sql.split(';').filter(statement => statement.trim()).map(statement => db.prepare(statement)));
+  }
 }, 20_000);
 
 afterAll(async () => { await worker?.dispose(); });
@@ -88,6 +90,32 @@ async function data(path: string, body?: unknown, token = alice) {
 }
 
 describe('protected Worker with isolated D1 and simulated Hermes', () => {
+  it('saves owner-scoped Azure settings without exposing keys or making a paid call', async () => {
+    expect((await data('/api/voice/settings')).settings).toBeNull();
+    const input = { endpoint: 'https://rio-voice.openai.azure.com/openai/v1/', deployment: 'gpt-live-1', voice: 'marin', apiKey: 'test-azure-private-key' };
+    const previous = calls.length;
+    const save = (body: unknown, token = alice) => request('/api/voice/settings', { body, method: 'PUT', token });
+    expect((await save({ ...input, apiKey: '' })).status).toBe(400);
+    for (const endpoint of ['http://rio-voice.openai.azure.com', 'https://localhost', 'https://openai.azure.com.attacker.example.com', 'https://rio-voice.openai.azure.com/redirect', 'https://user:pass@rio-voice.openai.azure.com']) {
+      expect((await save({ ...input, endpoint })).status).toBe(400);
+    }
+    const response = await save(input);
+    expect(response.status).toBe(200);
+    const settings = (await response.json() as { settings: Record<string, unknown> }).settings;
+    expect(settings).toMatchObject({ endpoint: 'https://rio-voice.openai.azure.com', deployment: 'gpt-live-1', voice: 'marin', hasKey: true });
+    expect(JSON.stringify(settings)).not.toContain(input.apiKey);
+    expect((await data('/api/voice/settings', undefined, bob)).settings).toBeNull();
+    const db = await worker.getD1Database('DB');
+    const stored = await db.prepare('SELECT credentials FROM voice_settings WHERE owner_id = ?').bind('alice').first<{ credentials: string }>();
+    expect(stored!.credentials).not.toContain(input.apiKey);
+    expect((await save({ ...input, apiKey: '', voice: 'cedar' })).status).toBe(200);
+    expect((await db.prepare('SELECT credentials FROM voice_settings WHERE owner_id = ?').bind('alice').first<{ credentials: string }>())!.credentials).toBe(stored!.credentials);
+    expect((await save({ ...input, apiKey: '', endpoint: 'https://another.openai.azure.com' })).status).toBe(400);
+    expect((await save(input, bob)).status).toBe(200);
+    expect((await db.prepare('SELECT credentials FROM voice_settings WHERE owner_id = ?').bind('bob').first<{ credentials: string }>())!.credentials).not.toBe(stored!.credentials);
+    expect(calls).toHaveLength(previous);
+  });
+
   it('protects assets and APIs, requires human JWTs, and enforces origin and input limits', async () => {
     expect((await request('/api/live', { token: null })).status).toBe(200);
     for (const path of ['/', '/api/me', '/api/gateways']) expect((await request(path, { token: null })).status).toBe(401);

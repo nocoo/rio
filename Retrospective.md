@@ -7,3 +7,7 @@ The initial local-development request used `rio.dev`. I treated it as a literal 
 The owner clarified the intended hostname. The Caddy entries, application host checks, and nmem record were corrected to `rio.dev.hexly.ai`; the added `rio.dev` entry was removed from the certificate-generation source. The currently valid local certificate still covers the existing wildcard, so no further certificate regeneration is needed. Existing unrelated routing and pending workflow edits were preserved.
 
 Resolve local hostname shorthand against the machine's documented namespace before making certificate or resolver changes.
+
+## 2026-09-20 — Menu beneath the settings overlay
+
+The new voice selector reused the gateway menu's stacking level inside the full-screen settings dialog. Its portaled menu rendered beneath the dialog overlay, preventing selection. Desktop and mobile browser tests caught the failure before publication. A dialog-menu layer token now places the selector above the settings dialog. Exercise nested portal controls with real pointer interaction, not only DOM visibility assertions.

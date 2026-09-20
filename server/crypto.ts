@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
-const credentialsSchema = z.object({ accessClientId: z.string(), accessClientSecret: z.string(), apiKey: z.string() });
-export type Credentials = z.infer<typeof credentialsSchema>;
+export const gatewayCredentialsSchema = z.object({ accessClientId: z.string(), accessClientSecret: z.string(), apiKey: z.string() });
 const encoder = new TextEncoder();
 
 function decode(value: string): Uint8Array<ArrayBuffer> {
@@ -16,16 +15,16 @@ async function key(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', decode(secret), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
-export async function seal(credentials: Credentials, secret: string, context: string): Promise<string> {
+export async function seal(value: unknown, secret: string, context: string): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(context) }, await key(secret), encoder.encode(JSON.stringify(credentials)));
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(context) }, await key(secret), encoder.encode(JSON.stringify(value)));
   return `${encode(iv)}.${encode(new Uint8Array(ciphertext))}`;
 }
 
-export async function unseal(value: string, secret: string, context: string): Promise<Credentials> {
+export async function unseal<T>(value: string, secret: string, context: string, schema: z.ZodType<T>): Promise<T> {
   const [iv, ciphertext] = value.split('.');
   const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(iv), additionalData: encoder.encode(context) }, await key(secret), decode(ciphertext));
-  return credentialsSchema.parse(JSON.parse(new TextDecoder().decode(plaintext)));
+  return schema.parse(JSON.parse(new TextDecoder().decode(plaintext)));
 }
 
 export async function fingerprint(input: string): Promise<string> {

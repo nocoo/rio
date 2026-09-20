@@ -2,7 +2,7 @@ import { Hono, type Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { authenticate, type User } from './auth';
-import { seal, unseal, fingerprint } from './crypto';
+import { seal, unseal, fingerprint, gatewayCredentialsSchema } from './crypto';
 import { AppError } from './errors';
 import { hermes, hermesJson } from './hermes';
 import { conversationSelect, conversationView, gatewayView, runView, terminalStatuses, type ConversationRow, type GatewayRow, type RunRow } from './models';
@@ -10,8 +10,9 @@ import { admitRun, syncRun } from './runs';
 import { ownedConversation, ownedGateway, ownedRun } from './store';
 import { approvalSchema, assertOrigin, conversationSchema, gatewaySchema, parse, runSchema, steerSchema } from './validation';
 import type { Diagnostic, Message } from '../shared/types';
+import { voiceSettingsRoutes } from './voice-settings';
 
-type AppEnv = { Bindings: Env; Variables: { user: User; requestId: string } };
+export type AppEnv = { Bindings: Env; Variables: { user: User; requestId: string } };
 const app = new Hono<AppEnv>();
 
 app.use('*', async (c, next) => {
@@ -56,7 +57,7 @@ const saveGateway: Handler<AppEnv> = async c => {
     const used = await c.env.DB.prepare('SELECT id FROM conversations WHERE gateway_id = ? LIMIT 1').bind(id).first();
     if (used) throw new AppError(409, 'AGENT_ROUTE_IN_USE', 'This agent has conversations. Add a new agent to connect another machine or profile.');
   }
-  const saved = existing ? await unseal(existing.credentials, c.env.ENCRYPTION_KEY, `${owner}:${id}`) : null;
+  const saved = existing ? await unseal(existing.credentials, c.env.ENCRYPTION_KEY, `${owner}:${id}`, gatewayCredentialsSchema) : null;
   const credentials = {
     accessClientId: input.accessClientId || saved?.accessClientId || '',
     accessClientSecret: input.accessClientSecret || saved?.accessClientSecret || '',
@@ -221,6 +222,8 @@ app.post('/api/runs/:id/:action', async c => {
   }
   throw new AppError(404, 'ACTION_NOT_FOUND', 'This task action does not exist.');
 });
+
+app.route('/api/voice/settings', voiceSettingsRoutes);
 
 app.all('/api/*', () => { throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.'); });
 app.get('*', c => c.env.ASSETS.fetch(c.req.raw));

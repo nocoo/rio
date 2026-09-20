@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { unseal } from './crypto';
+import { gatewayCredentialsSchema, unseal } from './crypto';
 import { AppError } from './errors';
 import type { GatewayRow } from './models';
 
@@ -37,7 +37,7 @@ export async function hermes(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: unknown; idempotencyKey?: string; signal?: AbortSignal } = {},
 ): Promise<Response> {
-  const credentials = await unseal(gateway.credentials, env.ENCRYPTION_KEY, `${gateway.owner_id}:${gateway.id}`);
+  const credentials = await unseal(gateway.credentials, env.ENCRYPTION_KEY, `${gateway.owner_id}:${gateway.id}`, gatewayCredentialsSchema);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20_000);
   const headers = new Headers({
