@@ -1,5 +1,9 @@
 # Reference checkouts are local research material, not vendored source.
 /reference/
+/.dream-loop/
+/artifacts/
+/test-results/
+/playwright-report/
 
 # Credentials and local runtime state.
 .env
@@ -7,6 +11,7 @@
 !.env.example
 .dev.vars
 .dev.vars.*
+!.dev.vars.example
 .wrangler/
 
 # Build output and machine files.

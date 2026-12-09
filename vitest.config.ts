@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
+    restoreMocks: true,
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "html"],
