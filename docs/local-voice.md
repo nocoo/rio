@@ -68,7 +68,7 @@ Completed results are appended using their current delegation ID. Each append is
 - A coordinator restart closes the old voice session rather than continuing with missing sideband history. Hermes work remains discoverable through the original run and conversation IDs.
 - `usage.seconds` snapshots are cumulative. Final usage is confirmed only by `session.closed` with valid usage. A 15-second close deadline produces an explicitly unconfirmed result if Azure does not acknowledge.
 
-Muting does not stop billing. Duration limits are application controls, not guaranteed Azure monetary caps. Verify Azure's model access, region/capacity availability, networking, and pricing for the configured deployment. An active outbound sideband prevents Durable Object hibernation.
+Muting does not stop billing. Duration limits are application controls, not guaranteed Azure monetary caps. Verify Azure's model access, region and capacity availability, networking, and pricing for the configured deployment. An active outbound sideband prevents Durable Object hibernation.
 
 ## Verification completed
 

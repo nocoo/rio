@@ -1,6 +1,6 @@
-import type { LiveVoice } from './voice';
+import type { LiveVoice } from "./voice";
 
-export type ApprovalMode = 'ask' | 'auto';
+export type ApprovalMode = "ask" | "auto";
 
 export interface Gateway {
   id: string;
@@ -9,7 +9,7 @@ export interface Gateway {
   profile: string;
   url: string;
   verifiedAt: string | null;
-  status: 'connected' | 'unverified' | 'unavailable';
+  status: "connected" | "unverified" | "unavailable";
   voice: LiveVoice;
   prompt: string;
   approvalMode: ApprovalMode;
@@ -39,11 +39,19 @@ export interface Conversation {
 
 export interface Message {
   id: string;
-  role: 'user' | 'assistant';
+  role: "user" | "assistant";
   content: string;
 }
 
-export type RunStatus = 'queued' | 'running' | 'waiting_for_approval' | 'stopping' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "waiting_for_approval"
+  | "stopping"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
 
 export interface Run {
   id: string;
@@ -75,7 +83,7 @@ export interface RunEvent {
 }
 
 export interface Diagnostic {
-  status: 'connected' | 'unavailable';
+  status: "connected" | "unavailable";
   checkedAt: string;
   latencyMs: number;
   capabilities: string[];
