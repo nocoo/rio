@@ -12,7 +12,7 @@
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
-.wrangler/
+.cloudflare/
 
 # Build output and machine files.
 node_modules/

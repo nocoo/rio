@@ -20,9 +20,9 @@ Rio 将 GPT-Live 语音交互层与本地 Hermes 的推理及工具执行层分�
 
 ```sh
 bun install --frozen-lockfile
-bun run dev             # 启动本地 Vite 开发服务器（127.0.0.1:7054）
-bun run build           # 构建前端与 Worker 产物
-bun run deploy:check    # 构建并执行 wrangler deploy --dry-run
+bun run dev             # 启动本地 cf dev 开发服务器（127.0.0.1:7054）
+bun run build           # 构建 Build Output v1 产物（.cloudflare/output）
+bun run deploy:check    # 构建并执行 cf deploy --prebuilt --dry-run
 ```
 
 ## 测试

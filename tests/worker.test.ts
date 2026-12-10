@@ -187,7 +187,7 @@ beforeAll(async () => {
   worker = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
-      scriptPath: resolve("dist/client/rio/index.js"),
+      scriptPath: resolve(".cloudflare/output/v1/workers/default/bundle/index.js"),
       compatibilityDate: "2026-09-18",
       compatibilityFlags: ["nodejs_compat"],
       d1Databases: { DB: "rio-isolated-test" },
