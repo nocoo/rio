@@ -5,9 +5,10 @@ Docs: [README](README.md) · [Architecture](docs/architecture.md) · [API](docs/
 
 ## Commands & Pitfalls
 
-- Local dev: `https://rio.dev.hexly.ai` (`:7054`; browser tests `:17054`, inspector `:37054`); keep `LOCAL_DEV` in ignored `.dev.vars` only.
-- Tests: `bun run test` and `bun run test:coverage` build `dist/client/rio/` first so Miniflare tests load the bundle; `bun run test:browser` runs Playwright.
-- CD: [pipeline.yml](.github/workflows/pipeline.yml) deploys `dist/client/rio/wrangler.json` on `main` and checks `/api/live`; run D1 migrations manually.
+- Local dev: `bun run dev` (`cf dev`) at `https://rio.dev.hexly.ai` (`:7054`; browser tests `:17054`, inspector `:37054`); config lives in `cloudflare.config.ts` and runtime/build state in `.cloudflare/`; keep `LOCAL_DEV` in ignored `.dev.vars` only.
+- Cloudflare CLI (`cf@1.0.0`): `bun run cf:types` (`cf workers types` -> `.cloudflare/types/index.d.ts`), `bun run build` (`cf build` -> `.cloudflare/output/v1/workers/default/`), `bun run deploy:check` (`cf deploy --prebuilt --dry-run`), and manual D1 migrations via UUID: `bunx cf d1 migrations apply 065e4bc6-f491-4c1d-aac0-faba31ef70b6 --dir migrations`.
+- Tests: `bun run test` and `bun run test:coverage` build `.cloudflare/output/v1/workers/default/` first so Miniflare tests load `bundle/index.js`; `bun run test:browser` runs Playwright.
+- CD: [pipeline.yml](.github/workflows/pipeline.yml) deploys `.cloudflare/output` via `cf@1.0.0` (`deploy-cli: cf`) on `main` and checks `/api/live`; run D1 migrations manually.
 
 ## Invariants
 

@@ -5,19 +5,19 @@
   "type": "module",
   "packageManager": "bun@1.4.2",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 7054 --strictPort",
-    "build": "vite build",
+    "dev": "cf dev",
+    "build": "cf build",
     "preview": "vite preview --host 127.0.0.1 --port 7054 --strictPort",
     "lint": "biome check --error-on-warnings .",
     "lint:fix": "biome check --write .",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "cf workers types && tsc --noEmit -p tsconfig.json",
     "test": "bun run build && vitest run",
     "test:coverage": "bun run build && vitest run --coverage",
     "test:browser": "playwright test",
     "check": "bun run typecheck && bun run lint && bun run test",
-    "cf:types": "wrangler types",
-    "deploy": "bun run build && wrangler deploy",
-    "deploy:check": "bun run build && wrangler deploy --dry-run --config dist/client/rio/wrangler.json"
+    "cf:types": "cf workers types",
+    "deploy": "cf deploy --prebuilt",
+    "deploy:check": "bun run build && cf deploy --prebuilt --dry-run"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",
@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "@cloudflare/vite-plugin": "1.70.2",
+    "@cloudflare/vite-plugin": "2.0.0",
     "@cloudflare/workers-types": "5.20261129.1",
     "@playwright/test": "1.65.2",
     "@types/node": "26.6.11",
@@ -43,11 +43,11 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "5.1.2",
+    "cf": "1.0.0",
     "miniflare": "5.20260911.0-alpha",
     "typescript": "7.0.2",
     "vite": "8.4.1",
-    "vitest": "5.1.2",
-    "wrangler": "4.171.0"
+    "vitest": "5.1.2"
   },
   "trustedDependencies": [
     "@biomejs/biome",

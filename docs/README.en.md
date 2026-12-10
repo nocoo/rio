@@ -20,9 +20,9 @@ Run from the repository root (Bun 1.4+):
 
 ```sh
 bun install --frozen-lockfile
-bun run dev             # Start local Vite dev server (127.0.0.1:7054)
-bun run build           # Build client and Worker bundle
-bun run deploy:check    # Build and run wrangler deploy --dry-run
+bun run dev             # Start local cf dev server (127.0.0.1:7054)
+bun run build           # Build Build Output v1 artifacts (.cloudflare/output)
+bun run deploy:check    # Build and run cf deploy --prebuilt --dry-run
 ```
 
 ## Tests
