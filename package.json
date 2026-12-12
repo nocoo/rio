@@ -44,7 +44,7 @@
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "5.1.2",
     "cf": "1.1.0",
-    "miniflare": "5.20260911.0-alpha",
+    "miniflare": "5.20261208.1",
     "typescript": "7.0.2",
     "vite": "8.4.2",
     "vitest": "5.1.2"
