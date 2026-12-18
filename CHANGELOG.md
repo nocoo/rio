@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 — 2026-12-18
+
+- Bump `nocoo/base-ci` to `v2026.27` (`a8a318475855`) and pin Node.js `26.15.1` (CVE-2026-143945).
+
 ## 0.1.0 — 2026-09-20
 
 - Connect Azure Foundry GPT-Live 1 voice to a selected local Hermes Gateway through Cloudflare Workers, Access, and Tunnel.
