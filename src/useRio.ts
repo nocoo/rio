@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+
 import type { Conversation, Gateway, Message, Run, RunEvent } from "../shared/types";
-import { ApiError, api } from "./api";
+import { api, ApiError } from "./api";
 import { type MessageEcho, reconcileMessages } from "./messages";
 
 const active = (run: Run | null) =>
@@ -57,7 +58,9 @@ export function useRio() {
     try {
       if (gateways.some((gateway) => gateway.id === gatewayId))
         localStorage.setItem("rio.gateway-id", gatewayId);
-    } catch {}
+    } catch {
+      // Storage may be unavailable in restricted browsing contexts.
+    }
   }, [gatewayId, gateways]);
   useEffect(() => {
     void refresh()
@@ -81,7 +84,6 @@ export function useRio() {
     }
     return data;
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-subscribe only when active run identity or status changes
   useEffect(() => {
     if (!run || !active(run)) return;
     let disposed = false;
@@ -174,6 +176,7 @@ export function useRio() {
       source?.close();
       clearTimeout(timer);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-subscribe only when active run identity changes
   }, [run?.id, loadMessages, refresh]);
   function clearView(id: string | null) {
     approvalRequest.current = null;
@@ -252,7 +255,6 @@ export function useRio() {
       }
       const uncertain = !(e instanceof ApiError) || e.status >= 500 || e.status === 408;
       if (!uncertain) pendingSends.current.delete(task.conversationId);
-      admitted = true;
       void refresh().catch(() => {});
       if (revision.current === version) {
         setPending(uncertain ? task : null);

@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+
 import type { Diagnostic, Gateway, GatewayInput } from "../shared/types";
 import { defaultAgentPrompt, liveVoices } from "../shared/voice";
 import { api } from "./api";

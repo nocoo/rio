@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { CSSProperties } from "react";
+
 import { Brand } from "./Brand";
 import "./landing.css";
 

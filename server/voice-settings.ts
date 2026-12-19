@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+
 import type { VoiceSettings } from "../shared/voice";
 import { seal, unseal } from "./crypto";
 import { AppError } from "./errors";
@@ -101,8 +102,10 @@ voiceSettingsRoutes.put("/", async (c) => {
     ? await seal({ apiKey: input.apiKey }, c.env.ENCRYPTION_KEY, `${owner}:azure-live`)
     : existing!.credentials;
   const now = new Date().toISOString();
-  await c.env.DB.prepare(`INSERT INTO voice_settings (owner_id, endpoint, deployment, credentials, updated_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(owner_id) DO UPDATE SET endpoint = excluded.endpoint, deployment = excluded.deployment, credentials = excluded.credentials, updated_at = excluded.updated_at`)
+  await c.env.DB.prepare(
+    `INSERT INTO voice_settings (owner_id, endpoint, deployment, credentials, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(owner_id) DO UPDATE SET endpoint = excluded.endpoint, deployment = excluded.deployment, credentials = excluded.credentials, updated_at = excluded.updated_at`,
+  )
     .bind(owner, input.endpoint, input.deployment, credentials, now)
     .run();
   return c.json({ settings: view({ owner_id: owner, ...input, credentials, updated_at: now }) });

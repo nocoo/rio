@@ -13,6 +13,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useRef } from "react";
+
 import type { Gateway } from "../shared/types";
 import { voiceIsOpen, voiceTurns } from "../shared/voice";
 import type { useVoice } from "./useVoice";
@@ -64,7 +65,7 @@ export function VoiceStage({
     (task?.status === "failed"
       ? task.error || "This task could not finish. Open the text conversation to review it."
       : "");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll lyrics whenever transcript fragments update
+  // Scroll lyrics whenever transcript fragments update.
   useEffect(() => {
     const element = lyrics.current;
     element?.scrollTo({

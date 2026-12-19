@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 — 2026-12-19
+
+- Migrate toolchain to Bun `1.5.0` (native `bun fmt`, `bun lint`, `bun check`, and `bun test` with `bunfig.toml`), replacing Biome, Vitest, and standalone TypeScript; add `@types/bun` and update `tsconfig.json`.
+- Update `tests/worker.test.ts` to send requests directly to `worker.ready` with `MF-Original-URL` / `MF-Disable-Pretty-Error` for Bun `1.5.0` Miniflare compatibility, and address native lint checks across source files.
+- Bump `nocoo/base-ci` workflows and actions to `v2026.28` (`75d55d94f2e5`) using native Bun actions and update `.githooks/pre-commit` and `AGENTS.md`.
+
 ## 0.1.1 — 2026-12-18
 
 - Bump `nocoo/base-ci` to `v2026.27` (`a8a318475855`) and pin Node.js `26.15.1` (CVE-2026-143945).

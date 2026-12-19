@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
+
 import { appendChunks, transcriptContext } from "../server/voice-context";
 import { keepVoiceFragment, type VoiceFragment, voiceTurns } from "../shared/voice";
 

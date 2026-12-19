@@ -1,20 +1,22 @@
 {
   "name": "rio",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.2",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "dev": "cf dev",
     "build": "cf build",
     "preview": "vite preview --host 127.0.0.1 --port 7054 --strictPort",
-    "lint": "biome check --error-on-warnings .",
-    "lint:fix": "biome check --write .",
-    "typecheck": "cf workers types && tsc --noEmit -p tsconfig.json",
-    "test": "bun run build && vitest run",
-    "test:coverage": "bun run build && vitest run --coverage",
+    "lint": "bun lint --no-script --max-warnings=0",
+    "lint:fix": "bun lint --no-script --fix",
+    "format": "bun fmt --check --no-script",
+    "format:write": "bun fmt --no-script",
+    "typecheck": "cf workers types && bun check --no-script",
+    "test": "bun run build && bun test tests/live.test.ts tests/voice-context.test.ts tests/worker.test.ts",
+    "test:coverage": "bun run build && bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=coverage tests/live.test.ts tests/voice-context.test.ts tests/worker.test.ts",
     "test:browser": "playwright test",
-    "check": "bun run typecheck && bun run lint && bun run test",
+    "check": "bun fmt --check --no-script && bun lint --no-script --max-warnings=0 && bun check --no-script",
     "cf:types": "cf workers types",
     "deploy": "cf deploy --prebuilt",
     "deploy:check": "bun run build && cf deploy --prebuilt --dry-run"
@@ -34,22 +36,18 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
     "@cloudflare/vite-plugin": "2.0.3",
     "@playwright/test": "1.65.2",
+    "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
-    "@vitest/coverage-v8": "5.1.2",
     "cf": "1.1.0",
     "miniflare": "5.20261208.1",
-    "typescript": "7.0.2",
-    "vite": "8.4.2",
-    "vitest": "5.1.2"
+    "vite": "8.4.2"
   },
   "trustedDependencies": [
-    "@biomejs/biome",
     "esbuild",
     "workerd"
   ],
