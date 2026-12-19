@@ -1,14 +1,16 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import {
   convertV4MiniflareOptions,
   Miniflare,
   Response as RuntimeResponse,
-  WebSocketPair as RuntimeWebSocketPair,
   type V4FetchHandler,
+  WebSocketPair as RuntimeWebSocketPair,
 } from "miniflare";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
 import { version } from "../package.json";
 import { defaultAgentPrompt } from "../shared/voice";
 
@@ -29,6 +31,7 @@ let unavailableStatus = false;
 let approvalOutcome: "confirmed" | "unavailable" | "mismatched" = "confirmed";
 let streamCount = 0;
 let worker: Miniflare;
+let runtimeOrigin: string;
 let alice: string;
 let bob: string;
 let sign: (claims?: JWTPayload) => Promise<string>;
@@ -213,6 +216,7 @@ beforeAll(async () => {
       outboundService: outbound,
     }),
   );
+  runtimeOrigin = (await worker.ready).origin;
   const db = await worker.getD1Database("DB");
   for (const file of (await readdir("migrations")).filter((file) => file.endsWith(".sql")).sort()) {
     const sql = await readFile(resolve("migrations", file), "utf8");
@@ -243,7 +247,10 @@ function request(
   if (options.token !== null) headers["Cf-Access-Jwt-Assertion"] = options.token ?? alice;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.requestOrigin !== "") headers.Origin = options.requestOrigin ?? origin;
-  return worker.dispatchFetch(`${options.host ?? origin}${path}`, {
+  // Bun 1.5.0's built-in undici.fetch shim ignores Miniflare's DispatchFetchDispatcher, so route to workerd directly.
+  headers["MF-Original-URL"] = `${options.host ?? origin}${path}`;
+  headers["MF-Disable-Pretty-Error"] = "true";
+  return fetch(`${runtimeOrigin}${path}`, {
     method: options.method ?? (options.body === undefined ? "GET" : "POST"),
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -288,6 +295,7 @@ describe("protected Worker with isolated D1 and simulated Hermes", () => {
     });
     expect(JSON.stringify(settings)).not.toContain(input.apiKey);
     expect((await data("/api/voice/settings", undefined, bob)).settings).toBeNull();
+    runtimeOrigin = (await worker.ready).origin;
     const db = await worker.getD1Database("DB");
     const stored = await db
       .prepare("SELECT credentials FROM voice_settings WHERE owner_id = ?")
@@ -443,6 +451,7 @@ describe("protected Worker with isolated D1 and simulated Hermes", () => {
     ).toBe(true);
     for (const secret of Object.values(credentials))
       expect(JSON.stringify(listed)).not.toContain(secret);
+    runtimeOrigin = (await worker.ready).origin;
     const db = await worker.getD1Database("DB");
     const stored = await db
       .prepare("SELECT credentials FROM gateways WHERE id = ?")

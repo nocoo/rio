@@ -1,4 +1,5 @@
 import { z } from "zod";
+
 import { version } from "../package.json";
 import { gatewayCredentialsSchema, unseal } from "./crypto";
 import { AppError } from "./errors";

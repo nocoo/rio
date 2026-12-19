@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+
 import type { Conversation } from "../shared/types";
 import {
   keepVoiceFragment,
   type VoiceFragment,
+  voiceIsOpen,
   type VoiceSession,
   type VoiceSettings,
-  voiceIsOpen,
 } from "../shared/voice";
-import { ApiError, api } from "./api";
+import { api, ApiError } from "./api";
 
 type Phase = "loading" | "ready" | "starting" | "connected" | "closing" | "ended";
 interface Media {
@@ -215,7 +216,6 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
     }
   }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: initialize voice state once per conversation mount
   useEffect(() => {
     let disposed = false;
     phaseTo("loading");
@@ -268,6 +268,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
     document.addEventListener("visibilitychange", visibility);
     return () => {
       disposed = true;
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- increment live epoch ref to invalidate in-flight async work on unmount
       epoch.current++;
       pollingId.current = null;
       if (pollTimer.current) clearTimeout(pollTimer.current);
@@ -275,6 +276,7 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
       document.removeEventListener("visibilitychange", visibility);
       leave();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- initialize voice state once per conversation mount
   }, []);
 
   async function refreshSettings() {
@@ -481,7 +483,9 @@ export function useVoice(prepare: () => Promise<Conversation>, onEnded: (id: str
             if (stat.type === "media-source") input = level;
             if (stat.type === "inbound-rtp") output = level;
           });
-        } catch {}
+        } catch {
+          // Peer stats may fail briefly while WebRTC closes.
+        }
         if (media.current !== resource) return;
         setLevels((previous) =>
           previous.input === input && previous.output === output ? previous : { input, output },

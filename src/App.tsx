@@ -1,6 +1,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, MessageCircle, Plus, Settings as SettingsIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+
 import { voiceIsOpen } from "../shared/voice";
 import { Brand } from "./Brand";
 import { Rainforest } from "./Rainforest";
@@ -28,7 +29,9 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem("rio.debug-tools", String(debug));
-    } catch {}
+    } catch {
+      // Storage may be unavailable in restricted browsing contexts.
+    }
   }, [debug]);
   const voiceOpen =
     ["starting", "connected", "closing"].includes(voice.phase) ||

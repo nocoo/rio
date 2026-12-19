@@ -1,4 +1,5 @@
 import { z } from "zod";
+
 import type { RunEvent } from "../shared/types";
 import { handleApproval } from "./approvals";
 import { fingerprint } from "./crypto";
@@ -79,25 +80,26 @@ export async function submitRun(
   }
   const id = crypto.randomUUID();
   try {
-    const inserted =
-      await env.DB.prepare(`INSERT INTO runs (id, owner_id, conversation_id, request_id, input_hash, pending_input, voice_session_id, display_input, approval_mode, created_at)
+    const inserted = await env.DB.prepare(
+      `INSERT INTO runs (id, owner_id, conversation_id, request_id, input_hash, pending_input, voice_session_id, display_input, approval_mode, created_at)
       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? IS NOT NULL OR NOT EXISTS
-      (SELECT 1 FROM voice_sessions WHERE conversation_id = ? AND status IN ('starting', 'active', 'closing'))`)
-        .bind(
-          id,
-          owner,
-          conversation.id,
-          input.requestId,
-          hash,
-          input.input,
-          input.voiceSessionId ?? null,
-          input.displayInput ?? null,
-          gateway.approval_mode,
-          new Date().toISOString(),
-          input.voiceSessionId ?? null,
-          conversation.id,
-        )
-        .run();
+      (SELECT 1 FROM voice_sessions WHERE conversation_id = ? AND status IN ('starting', 'active', 'closing'))`,
+    )
+      .bind(
+        id,
+        owner,
+        conversation.id,
+        input.requestId,
+        hash,
+        input.input,
+        input.voiceSessionId ?? null,
+        input.displayInput ?? null,
+        gateway.approval_mode,
+        new Date().toISOString(),
+        input.voiceSessionId ?? null,
+        conversation.id,
+      )
+      .run();
     if (!inserted.meta.changes)
       throw new AppError(
         409,

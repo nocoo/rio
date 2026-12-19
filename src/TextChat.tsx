@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+
 import type { useRio } from "./useRio";
 
 export function TextChat({
@@ -36,7 +37,7 @@ export function TextChat({
   const [query, setQuery] = useState("");
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll into view whenever messages, stream, or approval changes
+  // Scroll into view whenever messages, stream, or approval changes.
   useEffect(() => {
     if (open) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [open, vm.messages, vm.stream, vm.approval]);

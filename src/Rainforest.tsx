@@ -73,7 +73,7 @@ export function Rainforest({ energy }: { energy: number }) {
       gl.deleteProgram(program);
       return;
     }
-    // biome-ignore lint/correctness/useHookAtTopLevel: WebGLRenderingContext.useProgram is not a React hook
+    // WebGLRenderingContext.useProgram is not a React hook.
     gl.useProgram(program);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);

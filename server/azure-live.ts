@@ -1,8 +1,9 @@
 import { z } from "zod";
+
 import { AppError } from "./errors";
 import type { GatewayRow } from "./models";
 import { liveInstructions } from "./voice-context";
-import { type VoiceSettingsRow, voiceCredentials } from "./voice-settings";
+import { voiceCredentials, type VoiceSettingsRow } from "./voice-settings";
 
 function providerError(status: number, control = false): AppError {
   if (status === 401 || status === 403)

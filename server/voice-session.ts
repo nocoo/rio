@@ -1,13 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
+
 import type { RunEvent } from "../shared/types";
 import {
   keepVoiceFragment,
-  type VoiceSession as SessionView,
   type VoiceFragment,
-  type VoiceStatus,
   voiceIsOpen,
   voiceLimits,
+  type VoiceSession as SessionView,
+  type VoiceStatus,
 } from "../shared/voice";
 import { answerApproval } from "./approvals";
 import { attachAzureSession, createAzureSession } from "./azure-live";
@@ -20,7 +21,7 @@ import { submitRun, syncRun } from "./runs";
 import { ownedConversation, ownedGateway, ownedRun } from "./store";
 import { approvalSchema, idSchema, parse, steerSchema } from "./validation";
 import { appendChunks, transcriptContext } from "./voice-context";
-import { type VoiceSettingsRow, voiceSettings } from "./voice-settings";
+import { voiceSettings, type VoiceSettingsRow } from "./voice-settings";
 
 export const voiceStartSchema = z
   .object({
@@ -287,12 +288,13 @@ export class VoiceSession extends DurableObject<Env> {
     const s = this.session;
     await this.persist();
     try {
-      const inserted =
-        await this.env.DB.prepare(`INSERT INTO voice_sessions (id, owner_id, conversation_id, status, created_at)
+      const inserted = await this.env.DB.prepare(
+        `INSERT INTO voice_sessions (id, owner_id, conversation_id, status, created_at)
         SELECT ?, ?, ?, 'starting', ? WHERE NOT EXISTS
-        (SELECT 1 FROM runs WHERE conversation_id = ? AND status IN ('queued', 'running', 'waiting_for_approval', 'stopping'))`)
-          .bind(s.id, owner, conversation.id, new Date(now).toISOString(), conversation.id)
-          .run();
+        (SELECT 1 FROM runs WHERE conversation_id = ? AND status IN ('queued', 'running', 'waiting_for_approval', 'stopping'))`,
+      )
+        .bind(s.id, owner, conversation.id, new Date(now).toISOString(), conversation.id)
+        .run();
       if (!inserted.meta.changes)
         throw new AppError(
           409,
