@@ -2,7 +2,6 @@ import { type Handler, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 
-import { version } from "../package.json";
 import type { Diagnostic } from "../shared/types";
 import { answerApproval } from "./approvals";
 import { authenticate, isLocalRequest, type User } from "./auth";
@@ -10,6 +9,7 @@ import { conversationMessages } from "./conversation-messages";
 import { gatewayCredentialsSchema, seal, unseal } from "./crypto";
 import { AppError } from "./errors";
 import { hermes, hermesJson } from "./hermes";
+import { liveRoute } from "./live";
 import {
   type ConversationRow,
   conversationSelect,
@@ -66,9 +66,7 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-app.get("/api/live", (c) =>
-  c.json({ status: "ok", service: "rio", version, revision: c.env.VERSION.id || "local" }),
-);
+app.get("/api/live", liveRoute);
 
 app.use("*", async (c, next) => {
   if (privatePaths.test(c.req.path)) {

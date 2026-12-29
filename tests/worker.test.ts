@@ -325,7 +325,17 @@ describe("protected Worker with isolated D1 and simulated Hermes", () => {
   it("publishes the homepage and assets without exposing the app or private APIs", async () => {
     const live = await request("/api/live", { token: null });
     expect(live.status).toBe(200);
-    expect(await live.json()).toEqual({ status: "ok", service: "rio", version, revision: "test" });
+    expect(live.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+    expect(live.headers.get("Cache-Control")).toBe("no-store");
+    expect(live.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+    expect(live.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(await live.json()).toEqual({
+      status: "ok",
+      service: "rio",
+      version,
+      revision: "test",
+      checks: { db: "ok" },
+    });
     for (const path of [
       "/",
       "/images/rainforest-river.webp",
