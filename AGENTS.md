@@ -13,7 +13,7 @@ Docs: [README](README.md) · [Architecture](docs/architecture.md) · [API](docs/
 
 ## Invariants
 
-- Auth: `/`, images, fonts, and assets stay public; `/app*` and `/api*` (except `GET /api/live`) require verified Access JWTs scoped to owner subject.
+- Auth: `/`, images, fonts, and assets stay public; `/app*` and `/api*` (except `GET /api/live`) require verified Access JWTs scoped to owner subject. For `/api/live` and monitoring setup, use `system1-live`.
 - Gateways: use `hermes gateway run` API adapter (not `hermes serve`); tunnels are `rio-tun-mongo.hexly.ai` (`:8642`) and `rio-tun-cherry.hexly.ai` (`:8643`).
 - Credentials: encrypt Hermes/Azure creds per owner in D1 (write-only); auth Azure sideband via `api-key` header (reject redirects, no URL keys).
 - Runs: single SSE consumer per run; keep request IDs on uncertain admission/steer (no auto-retry); match exact pending approval IDs and dedupe decisions.

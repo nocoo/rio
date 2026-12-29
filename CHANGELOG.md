@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 — 2026-12-29
+
+- Align `/api/live` with `system1-live`: probe required D1 (`SELECT 1 AS ok`) with a 2,000 ms deadline and explicit missing-binding `503` handling (`status: "down"` + `console.error`), keep `VOICE_SESSIONS` DO untouched, set explicit `Content-Type: application/json; charset=utf-8` alongside `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, and `X-Content-Type-Options: nosniff`, add `checks: { db }`, and expand unit/Worker tests.
+
 ## 0.1.2 — 2026-12-19
 
 - Migrate toolchain to Bun `1.5.0` (native `bun fmt`, `bun lint`, `bun check`, and `bun test` with `bunfig.toml`), replacing Biome, Vitest, and standalone TypeScript; add `@types/bun` and update `tsconfig.json`.
