@@ -28,7 +28,7 @@
     "@radix-ui/react-dropdown-menu": "2.3.1",
     "hono": "4.13.26",
     "jose": "6.3.1",
-    "lucide-react": "1.94.0",
+    "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
